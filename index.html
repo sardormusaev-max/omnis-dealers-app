@@ -142,12 +142,36 @@ const ICON = {
 };
 const ic = (n, c = "currentColor", w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
+// Только чтение — их ответы можно держать в кэше экранов. Любое другое действие (оплата, акт, отгрузка, BILLZ) сбрасывает кэш.
+const READ_ACTIONS = new Set(["init", "dealer", "catalog", "s_counts", "s_payments", "s_acts", "s_orders", "s_dealers", "s_photo", "act_pdf", "shipment", "s_billz_preview"]);
 async function api(action, extra = {}) {
-  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" },
+  if (!READ_ACTIONS.has(action)) clearCache();
+  // text/plain — «простой» запрос: браузер не делает отдельную проверку CORS перед каждым запросом (минус одна поездка во Франкфурт)
+  const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" },
     body: JSON.stringify({ initData: tg ? tg.initData : "", action, dealerId: S.dealerId, ...extra }) });
   const j = await r.json().catch(() => ({ error: "network" }));
   if (!r.ok) throw Object.assign(new Error(j.error || "error"), { status: r.status, code: j.error, data: j });
+  if (!READ_ACTIONS.has(action)) clearCache();
   return j;
+}
+
+// ---------- кэш экранов администратора: сразу показываем последнее загруженное, свежее подтягиваем в фоне ----------
+const CACHE = {}; let CACHE_GEN = 0, SWR_SEQ = 0, MODAL = 0;
+function clearCache() { for (const k in CACHE) delete CACHE[k]; CACHE_GEN++ }
+// Пользователь уже что-то делает на экране — не перерисовываем под ним (сервер всё равно проверяет каждое действие)
+const busy = () => MODAL > 0 || !!LB || !!document.querySelector("#app .rj, #app [data-phbox] img, #app button[disabled]") ||
+  ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName);
+async function swr(key, view, fetcher, draw, errText) {
+  const tok = ++SWR_SEQ, gen = CACHE_GEN, c = CACHE[key];
+  if (c) draw(c.data); else loading();
+  let fresh;
+  try { fresh = await fetcher() } catch (e) { if (!c && tok === SWR_SEQ && S.view === view) $("#app").innerHTML = errBox(errText); return }
+  if (gen !== CACHE_GEN) return; // пока грузили, было изменение — этот ответ мог устареть
+  const json = JSON.stringify(fresh), changed = !c || c.json !== json;
+  CACHE[key] = { data: fresh, json };
+  if (tok !== SWR_SEQ || S.view !== view || !changed) return;
+  if (c && busy()) return;
+  const y = window.scrollY; draw(fresh); if (c) window.scrollTo(0, y);
 }
 
 // ---------- расчёты ----------
@@ -439,7 +463,8 @@ function renderPay() {
   };
 }
 function confirmBox(text) {
-  return new Promise((res) => { try { tg.showConfirm(text, (ok) => res(!!ok)) } catch (e) { res(window.confirm(text)) } });
+  MODAL++;
+  return new Promise((res) => { try { tg.showConfirm(text, (ok) => res(!!ok)) } catch (e) { res(window.confirm(text)) } }).finally(() => { MODAL-- });
 }
 function shrink(file) {
   return new Promise((res, rej) => {
@@ -625,7 +650,7 @@ function renderStaff() {
   const v = S.view;
   if (v === "s_dealers") {
     if (S.adminDealers && S.dealersFresh) { S.dealersFresh = false; return renderAdmin() }
-    loading(); api("init").then((r) => { S.adminDealers = r.dealers; S.dealersFresh = true; if (S.view === "s_dealers") { renderAdmin(); renderNav() } }).catch(() => { $("#app").innerHTML = errBox("Не удалось загрузить.") });
+    swr("s_dealers", "s_dealers", () => api("init").then((r) => r.dealers), (ds) => { S.adminDealers = ds; renderAdmin(); renderNav() }, "Не удалось загрузить.");
     return;
   }
   if (v === "s_acc") return renderAccPick();
@@ -637,10 +662,11 @@ const loading = () => { $("#app").innerHTML = `<div class="center"><div class="s
 const dn = (d) => `${esc(d?.name)}${d?.account_label ? ` <span class="pill" style="${accStyle(d.account_label)}">${esc(d.account_label)}</span>` : ""}`;
 const timeTxt = (iso) => { const t = new Date(new Date(iso).getTime() + 5 * 3600e3).toISOString(); return `${dm(t)} ${t.slice(11, 16)}` };
 
-async function renderCheck() {
-  loading(); refreshCounts();
-  let pays, acts;
-  try { [pays, acts] = await Promise.all([api("s_payments"), api("s_acts")]) } catch (e) { $("#app").innerHTML = errBox("Не удалось загрузить."); return }
+function renderCheck() {
+  refreshCounts();
+  swr("s_check", "s_check", () => Promise.all([api("s_payments"), api("s_acts")]), drawCheck, "Не удалось загрузить.");
+}
+function drawCheck([pays, acts]) {
   const P = pays.payments, A = acts.acts;
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">Проверка</h1><p>Оплаты дилеров и акты сотрудников ждут вашего решения</p></header>
@@ -694,9 +720,11 @@ async function renderCheck() {
   });
 }
 
-async function renderOrders() {
-  loading(); refreshCounts();
-  let r; try { r = await api("s_orders") } catch (e) { $("#app").innerHTML = errBox("Не удалось загрузить заказы."); return }
+function renderOrders() {
+  refreshCounts();
+  swr("s_orders", "s_orders", () => api("s_orders"), drawOrders, "Не удалось загрузить заказы.");
+}
+function drawOrders(r) {
   const pm = new Map(r.products.map((p) => [p.id, p]));
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">Заказы</h1><p>Новые заявки дилеров · ${r.orders.length}</p></header>
@@ -721,9 +749,11 @@ async function renderOrders() {
   });
 }
 
-async function renderShipSel() {
-  loading(); refreshCounts();
-  let r; try { r = await api("s_dealers") } catch (e) { $("#app").innerHTML = errBox("Не удалось загрузить дилеров."); return }
+function renderShipSel() {
+  refreshCounts();
+  swr("s_shipsel", "s_shipsel", () => api("s_dealers"), drawShipSel, "Не удалось загрузить дилеров.");
+}
+function drawShipSel(r) {
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">Новая отгрузка</h1><p>Выберите дилера${r.dealers.some((d) => d.account_label) ? " и счёт" : ""}</p></header>
   <main class="wrap" style="padding-top:8px">
@@ -751,8 +781,19 @@ function groupDealers(ds) {
   return [...gm.values()].sort((a, b) => (a[0].is_test - b[0].is_test) || (gsum(b) - gsum(a)));
 }
 async function openDealer(id) {
-  S.dealerId = id; loading();
-  try { S.data = await api("dealer"); S.view = "home"; render() } catch (e) { $("#app").innerHTML = errBox("Не удалось открыть дилера.") }
+  S.dealerId = id;
+  const key = "dealer:" + id, gen = CACHE_GEN, c = CACHE[key], tok = ++SWR_SEQ;
+  if (c) { S.data = c.data; S.view = "home"; render() } else loading();
+  let fresh;
+  try { fresh = await api("dealer") } catch (e) { if (!c && tok === SWR_SEQ && S.dealerId === id) $("#app").innerHTML = errBox("Не удалось открыть дилера."); return }
+  if (gen !== CACHE_GEN) return;
+  const json = JSON.stringify(fresh), changed = !c || c.json !== json;
+  CACHE[key] = { data: fresh, json };
+  if (tok !== SWR_SEQ || S.dealerId !== id || !changed) return;
+  if (!c) { S.data = fresh; S.view = "home"; render(); return }
+  if (S.data !== c.data) return; // уже переключили счёт или ушли
+  S.data = fresh;
+  if (["home", "acts", "pays"].includes(S.view) && !busy()) { const y = window.scrollY; render(); window.scrollTo(0, y) }
 }
 function renderAdmin() {
   refreshCounts();
@@ -881,7 +922,7 @@ async function boot() {
   try {
     const r = await api("init");
     S.role = r.role;
-    if (r.role === "admin") { S.staff = "owner"; S.adminDealers = r.dealers; S.dealersFresh = true; S.view = "s_dealers"; render(); return }
+    if (r.role === "admin") { S.staff = "owner"; S.adminDealers = r.dealers; S.dealersFresh = true; CACHE.s_dealers = { data: r.dealers, json: JSON.stringify(r.dealers) }; S.view = "s_dealers"; render(); return }
     if (r.role === "ops") { S.staff = "ops"; S.view = "s_orders"; render(); return }
     if (r.role !== "dealer") { $("#app").innerHTML = `<div class="center"><h1 class="h" style="font-size:30px">Нет доступа</h1><p class="muted" style="margin:0">Чтобы подключиться, попросите у менеджера OMNIS ссылку-приглашение и откройте её в Telegram.</p></div>`; return }
     S.data = r; S.dealerId = r.dealer.id; render();
