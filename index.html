@@ -155,6 +155,11 @@ async function api(action, extra = {}) {
   return j;
 }
 
+// ---------- фото товара: из карточки BILLZ (уменьшенное через wsrv.nl), при ошибке — копия img/<id>.jpg ----------
+const shrinkUrl = (u, w) => `https://wsrv.nl/?url=${encodeURIComponent(u)}&w=${w}&h=${w}&fit=contain&cbg=white&output=jpg&q=82`;
+const imgSrc = (id, w = 240) => { const p = (S.catalog || []).find((x) => x.id == id); return p && p.image_url ? shrinkUrl(p.image_url, w) : `img/${id}.jpg` };
+function imgFail(el, id) { if (!el.dataset.fb) { el.dataset.fb = "1"; el.src = `img/${id}.jpg` } else el.style.visibility = "hidden" }
+
 // ---------- кэш экранов администратора: сразу показываем последнее загруженное, свежее подтягиваем в фоне ----------
 const CACHE = {}; let CACHE_GEN = 0, SWR_SEQ = 0, MODAL = 0;
 function clearCache() { for (const k in CACHE) delete CACHE[k]; CACHE_GEN++ }
@@ -372,7 +377,7 @@ async function renderAct() {
         <div><div class="lbl" style="font-size:11px">Долг после</div><div class="num" style="font-size:24px">${r.debtAfter != null ? money(r.debtAfter) : "—"}</div></div></div></section>
       <section class="card">
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:8px"><h2 class="h" style="font-size:24px">Товары</h2><span class="sm muted">${items.length} поз. · ${units} шт</span></div>
-        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'">` : ""}<div><div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${money(i.price)}</div></div></div><span class="num s">${money(i.amount)}</span></div>`).join("")}
+        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="${esc(imgSrc(i.product_id))}" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="imgFail(this,${Number(i.product_id)})">` : ""}<div><div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${money(i.price)}</div></div></div><span class="num s">${money(i.amount)}</span></div>`).join("")}
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:2px solid var(--dark)"><span style="font-weight:600">Итого</span><span class="num" style="font-size:26px">${money(s.total)} сум</span></div>
       </section>
       ${S.staff === "owner" && s.kind === "act" && "billz_order_no" in s ? `<section class="card" id="bzc" style="display:flex;flex-direction:column;gap:10px">${billzBlock(s)}</section>` : ""}
@@ -517,7 +522,7 @@ function drawList() {
     .sort((a, b) => (inStock(b) ? 1 : 0) - (inStock(a) ? 1 : 0));
   const staffView = S.view === "ship";
   $("#plist").innerHTML = list.length ? list.slice(0, 120).map((p) => { const q = C[p.id] || 0, ok = inStock(p); return `
-    <div class="prod${ok ? "" : " off"}"><img class="thumb zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+    <div class="prod${ok ? "" : " off"}"><img class="thumb zoomable" src="${esc(imgSrc(p.id))}" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="imgFail(this,${Number(p.id)})"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
       <span class="br">${esc(p.brand)} · №${p.id}</span><span class="nm">${esc(p.name)}</span><span class="pr">${esc(p.size)} · ${p.regular_price && Number(p.regular_price) > Number(p.price) ? `<s>${money(p.regular_price)}</s> <b style="color:#C8102E">${money(p.price)} сум</b> <span class="pill" style="background:#FDE7E6;color:#8C1D18;padding:2px 7px;font-size:11px">Акция</span>` : `${money(p.price)} сум`}</span>${staffView && hasStock(p) ? `<span class="stk${q > stockN(p) || !stockN(p) ? " low" : ""}">На складе: ${stockN(p)} шт${q > stockN(p) ? " — не хватает" : ""}</span>` : ok ? "" : `<span class="soldout">Нет в наличии</span>`}</div>
       ${!staffView && !ok ? (q ? `<button class="add" data-rm="${p.id}" aria-label="Убрать из заказа">${ic("x", "#8C1D18")}</button>` : "") : q ? `<div class="step"><button data-dec="${p.id}" aria-label="Меньше">−</button><input data-q="${p.id}" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" value="${q}" aria-label="Количество"><button data-inc="${p.id}" aria-label="Больше">+</button></div>`
           : `<button class="add" data-inc="${p.id}" aria-label="Добавить ${esc(p.name)}">${ic("plus", "#111F32")}</button>`}</div>` }).join("") + (list.length > 120 ? `<p class="sm muted" style="text-align:center">Показаны первые 120 — уточните поиск</p>` : "")
@@ -681,7 +686,7 @@ function drawCheck([pays, acts]) {
     <h2 class="h muted" style="font-size:22px;margin:10px 4px 0">Акты на утверждение · ${A.length}</h2>
     ${A.length ? A.map((a) => `<section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(a.dealers)}</div><div class="sm muted">собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
-      <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
+      <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="${esc(imgSrc(i.product_id))}" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="imgFail(this,${Number(i.product_id)})"><div><div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-aok="${a.id}" data-sum="${a.total}">Утвердить</button><button class="btn btn-light" style="height:46px" data-ano="${a.id}">Отклонить</button></div>
     </section>`).join("") : `<div class="card muted">Актов на утверждение нет.</div>`}
   </main>`;
@@ -732,7 +737,7 @@ function drawOrders(r) {
     ${r.orders.length ? r.orders.map((o) => { const its = (o.items || []).filter((i) => pm.has(i.product_id)); const sum = its.reduce((a, i) => a + pm.get(i.product_id).price * i.qty, 0); return `
     <section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
-      ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
+      ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="${esc(imgSrc(p.id))}" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="imgFail(this,${Number(p.id)})"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>
     </section>` }).join("") : `<div class="card muted">Новых заказов нет.</div>`}
@@ -887,7 +892,7 @@ function openZoom(id, img) {
   const el = document.createElement("div");
   el.className = "lb"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Фото товара");
   el.innerHTML = `<button class="x" aria-label="Закрыть">${ic("x", "#fff", 22)}</button>
-    <img src="${img.currentSrc || img.src}" alt="${esc(name)}">
+    <img src="${esc(p && p.image_url && !img.dataset.fb ? shrinkUrl(p.image_url, 900) : (img.currentSrc || img.src))}" alt="${esc(name)}" onerror="this.onerror=null;this.src='img/${Number(id)}.jpg'">
     <div class="cap"><b>${esc(name)}</b>${p ? `<span>${esc(p.brand)} · ${esc(p.size)} · ${money(p.price)} сум</span>` : ""}</div>
     <div class="hint">Нажмите в любом месте, чтобы закрыть</div>`;
   el.onclick = () => closeZoom();
