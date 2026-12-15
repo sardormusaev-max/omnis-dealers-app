@@ -698,7 +698,9 @@ function renderStaff() {
   if (v === "s_shipsel") return renderShipSel();
 }
 const loading = () => { $("#app").innerHTML = `<div class="center"><div class="spin"></div></div>` };
-const dn = (d) => `${esc(d?.name)}${d?.account_label ? ` <span class="pill" style="${accStyle(d.account_label)}">${esc(d.account_label)}</span>` : ""}`;
+const dn = (d) => esc(d?.name);
+// метка счёта — маленькая, в строке под именем, перед городом/датой
+const acc = (d) => d?.account_label ? `<span class="pill" style="${accStyle(d.account_label)};font-size:11px;padding:2px 7px;margin-right:6px;vertical-align:1px">${esc(d.account_label)}</span>` : "";
 const timeTxt = (iso) => { const t = new Date(new Date(iso).getTime() + 5 * 3600e3).toISOString(); return `${dm(t)} ${t.slice(11, 16)}` };
 
 function renderCheck() {
@@ -712,14 +714,14 @@ function drawCheck([pays, acts]) {
   <main class="wrap" style="padding-top:8px">
     <h2 class="h muted" style="font-size:22px;margin:6px 4px 0">Оплаты · ${P.length}</h2>
     ${P.length ? P.map((p) => `<section class="card" style="display:flex;flex-direction:column;gap:10px" data-pid="${p.id}">
-      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(p.dealers)}</div><div class="sm muted">${dmy(p.paid_at)} · ${esc(p.method || "—")} · пришло ${timeTxt(p.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(p.amount)}</span></div>
+      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(p.dealers)}</div><div class="sm muted">${acc(p.dealers)}${dmy(p.paid_at)} · ${esc(p.method || "—")} · пришло ${timeTxt(p.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(p.amount)}</span></div>
       ${p.comment ? `<div class="sm" style="color:#3B4352">${esc(p.comment)}</div>` : ""}
       ${p.has_photo ? `<button class="btn btn-light" style="height:42px" data-ph="${p.id}">${ic("img")}Показать скриншот</button><div data-phbox="${p.id}"></div>` : `<div class="sm muted">Без скриншота</div>`}
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-ok="${p.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-no="${p.id}">Отклонить</button></div>
     </section>`).join("") : `<div class="card muted">Новых оплат нет.</div>`}
     <h2 class="h muted" style="font-size:22px;margin:10px 4px 0">Акты на утверждение · ${A.length}</h2>
     ${A.length ? A.map((a) => `<section class="card" style="display:flex;flex-direction:column;gap:8px">
-      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(a.dealers)}</div><div class="sm muted">собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
+      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(a.dealers)}</div><div class="sm muted">${acc(a.dealers)}собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
       <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-aok="${a.id}" data-sum="${a.total}">Утвердить</button><button class="btn btn-light" style="height:46px" data-ano="${a.id}">Отклонить</button></div>
     </section>`).join("") : `<div class="card muted">Актов на утверждение нет.</div>`}
@@ -770,7 +772,7 @@ function drawOrders(r) {
   <main class="wrap" style="padding-top:8px">
     ${r.orders.length ? r.orders.map((o) => { const its = (o.items || []).filter((i) => pm.has(i.product_id)); const sum = its.reduce((a, i) => a + pm.get(i.product_id).price * i.qty, 0); return `
     <section class="card" style="display:flex;flex-direction:column;gap:8px">
-      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
+      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${acc(o.dealers)}${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
       ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>
