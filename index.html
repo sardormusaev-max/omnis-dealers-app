@@ -104,8 +104,8 @@ body.kb nav, body.kb .cart{display:none}
 .lb .hint{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));color:var(--steel);font-size:12px}
 @keyframes lbIn{from{opacity:0}to{opacity:1}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.fsbtn{display:none;position:fixed;top:14px;right:18px;z-index:6;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#fff;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--dark)}
-body.v-order .fsbtn, body.v-ship .fsbtn{right:384px}
+.fsbtn{display:flex;position:fixed;top:10px;right:12px;z-index:6;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#fff;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--dark)}
+@media (min-width:900px){body.v-order .fsbtn, body.v-ship .fsbtn{right:384px}}
 /* ===== Компьютер: широкий экран (Telegram для Windows/macOS, окно шире 900 px) ===== */
 @media (min-width:900px){
   body{background:#E9EBEF}
@@ -137,7 +137,6 @@ body.v-order .fsbtn, body.v-ship .fsbtn{right:384px}
   .cart .ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:5px 0}
   .sheet-bg{align-items:center}
   .sheet{border-radius:22px;max-width:480px}
-  .fsbtn{display:flex}
   .cart .num{white-space:nowrap}
 }
 </style>
