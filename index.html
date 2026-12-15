@@ -104,6 +104,42 @@ body.kb nav, body.kb .cart{display:none}
 .lb .hint{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom));color:var(--steel);font-size:12px}
 @keyframes lbIn{from{opacity:0}to{opacity:1}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.fsbtn{display:none;position:fixed;top:14px;right:18px;z-index:6;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#fff;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--dark)}
+body.v-order .fsbtn, body.v-ship .fsbtn{right:384px}
+/* ===== Компьютер: широкий экран (Telegram для Windows/macOS, окно шире 900 px) ===== */
+@media (min-width:900px){
+  body{background:#E9EBEF}
+  #app{max-width:none;margin:0 0 0 232px;padding:0 0 40px;min-height:100vh}
+  nav{top:0;bottom:0;left:0;right:auto;width:232px;max-width:none;margin:0;border-top:none;border-right:1px solid var(--line);display:flex!important;flex-direction:column;gap:4px;padding:22px 14px}
+  nav[hidden]{display:none!important}
+  nav::before{content:"OMNIS";font-family:'Alumni Sans',sans-serif;font-weight:700;font-size:34px;letter-spacing:.06em;color:var(--dark);padding:0 12px 18px;line-height:1}
+  nav button{flex-direction:row;justify-content:flex-start;gap:12px;font-size:15px;padding:12px 14px;border-radius:12px;width:100%}
+  nav button.on{background:#EEF2F8}
+  nav .bd{position:static;margin-left:auto;order:3}
+  .top{padding:28px 40px 86px}
+  .top .h{font-size:40px}
+  .wrap{padding:0 40px;max-width:1240px}
+  .page-h{padding:28px 40px 6px;max-width:1240px}
+  .back{padding:16px 32px 4px}
+  main.lift{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:20px;align-items:start}
+  main.lift>*{grid-column:1}
+  main.lift>section[aria-label="Оборотка"]{grid-column:2;grid-row:1 / span 6;margin-top:0}
+  body.v-order #app>div:not(#cartbar), body.v-order .page-h, body.v-ship #app>div:not(#cartbar), body.v-ship .page-h{margin-right:372px}
+  body.v-order #app>div[style*="padding:8px 16px"], body.v-ship #app>div[style*="padding:8px 16px"]{padding:8px 40px 0!important}
+  body.v-order #app>div.grid2, body.v-ship #app>div.grid2{padding:10px 40px 14px!important;grid-template-columns:repeat(2,minmax(0,280px))}
+  #plist{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px!important;padding:0 40px 40px!important;margin-right:372px;max-width:none}
+  #plist>.card, #plist>p{grid-column:1/-1}
+  .prod{flex-direction:column;align-items:stretch;gap:8px;padding:12px;position:relative}
+  .prod .thumb{width:100%;height:150px;border:none}
+  .prod>div:last-child, .prod>.add, .prod>.step{align-self:flex-end}
+  .cart{position:fixed;top:24px;right:24px;bottom:auto;left:auto;width:340px;max-width:none;margin:0;border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 30px rgba(17,31,50,.08);max-height:calc(100vh - 48px);overflow:auto}
+  .cart .lines{display:flex;flex-direction:column;gap:2px;max-height:52vh;overflow:auto;border-top:1px solid var(--light);padding-top:6px}
+  .cart .ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:5px 0}
+  .sheet-bg{align-items:center}
+  .sheet{border-radius:22px;max-width:480px}
+  .fsbtn{display:flex}
+  .cart .num{white-space:nowrap}
+}
 </style>
 </head>
 <body>
@@ -186,6 +222,7 @@ function oldDebtSince(d) {
 // ---------- экраны ----------
 function render() {
   const v = S.view;
+  document.body.className = document.body.className.replace(/\bv-\S+/g, "").trim() + " v-" + v;
   if (v === "ship") { renderOrder(); renderNav(); setBack(); return }
   if (v === "done") { renderDone(); renderNav(); setBack(); return }
   if (v === "apay") { renderAPay(); renderNav(); setBack(); return }
@@ -543,10 +580,12 @@ function drawCart() {
   if (S.view === "ship") return drawShipCart();
   const ids = Object.keys(S.cart).filter((id) => S.catalog.some((p) => p.id == id));
   const bar = $("#cartbar");
-  if (!ids.length) { bar.innerHTML = ""; return }
+  const wide = window.matchMedia("(min-width:900px)").matches;
+  if (!ids.length) { bar.innerHTML = wide ? `<section class="cart" aria-label="Корзина"><h2 class="h" style="font-size:26px">Заказ</h2><p class="muted sm" style="margin:0">Корзина пуста — нажмите «+» у товара.</p></section>` : ""; return }
   let sum = 0, units = 0; ids.forEach((id) => { const p = S.catalog.find((x) => x.id == id); sum += p.price * S.cart[id]; units += S.cart[id] });
+  const lines = wide ? `<div class="lines">${ids.map((id) => { const p = S.catalog.find((x) => x.id == id); return `<div class="ln"><span>${esc(p.name)} · ${esc(p.size)}<br><span class="muted">${S.cart[id]} × ${money(p.price)}</span></span><b class="num" style="font-size:17px;white-space:nowrap">${money(p.price * S.cart[id])}</b></div>` }).join("")}</div>` : "";
   const after = Number(S.data.summary.balance || 0) + sum, lim = Number(S.data.summary.credit_limit || 1);
-  bar.innerHTML = `<section class="cart" aria-label="Итог заказа">
+  bar.innerHTML = `<section class="cart" aria-label="Итог заказа">${wide ? `<h2 class="h" style="font-size:26px">Заказ</h2>${lines}` : ""}
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">${ids.length} поз. · ${units} шт · <button id="clr" style="border:none;background:none;color:var(--navy);font-weight:600;padding:0">очистить</button></span><span class="num" style="font-size:28px">${money(sum)} сум</span></div>
     <span class="sm" style="color:${after > lim ? "var(--bad)" : "#3B4352"}">После отгрузки долг составит ${money(after)} сум · ${String(Math.round(after / lim * 1000) / 10).replace(".", ",")}% лимита</span>
     <button class="btn btn-navy" id="sendOrder">Отправить заявку</button></section>`;
@@ -914,6 +953,12 @@ function goFull() {
     const mobile = tg.platform === "ios" || tg.platform === "android";
     if (tg.isVersionAtLeast && tg.isVersionAtLeast("7.7")) tg.disableVerticalSwipes();
     if (mobile && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && !tg.isFullscreen) tg.requestFullscreen();
+    if (!mobile && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && tg.requestFullscreen) {
+      const b = document.createElement("button"); b.className = "fsbtn"; document.body.appendChild(b);
+      const lbl = () => { b.innerHTML = tg.isFullscreen ? "⤡ Обычное окно" : "⤢ На весь экран" };
+      b.onclick = () => { try { tg.isFullscreen ? tg.exitFullscreen() : tg.requestFullscreen() } catch (e) {} };
+      try { tg.onEvent("fullscreenChanged", lbl) } catch (e) {} lbl();
+    }
   } catch (e) {}
 }
 async function boot() {
