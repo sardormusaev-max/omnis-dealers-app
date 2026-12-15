@@ -517,7 +517,7 @@ async function renderOrder() {
   const cats = ["Все", ...new Set(S.catalog.map((p) => p.category))];
   const brands = ["Все", ...new Set(S.catalog.map((p) => p.brand))];
   const html = `
-  ${S.view === "ship" ? `<header class="page-h"><h1 class="h" style="font-size:34px">${S.ship.orderId ? "Отгрузка по заказу" : "Новая отгрузка"}</h1><p><b style="color:var(--dark)">${esc(S.ship.dealer.name)}</b>${S.ship.dealer.account_label ? ` <span class="pill" style="${accStyle(S.ship.dealer.account_label)}">${esc(S.ship.dealer.account_label)}</span>` : ""} · прайс v8</p></header>`
+  ${S.view === "ship" ? `<header class="page-h"><h1 class="h" style="font-size:34px">${S.ship.orderId ? "Отгрузка по заказу" : "Новая отгрузка"}</h1><p><b style="color:var(--dark)">${esc(S.ship.dealer.name)}</b>${S.ship.dealer.account_label ? ` <span class="pill" style="${accStyle(S.ship.dealer.account_label)}">${esc(S.ship.dealer.account_label)}</span>` : ""} · прайс v9</p></header>`
     : `<header class="page-h"><h1 class="h">Новый заказ${accTag()}</h1><p>Дилерский прайс · ${S.catalog.length} позиций</p></header>`}
   <div style="padding:8px 16px 0"><label for="q" class="sr">Поиск товара</label><div class="search">${ic("search", "#5B6475")}<input id="q" placeholder="Название, вкус или бренд" value="${esc(S.q)}" autocomplete="off"></div></div>
   <div class="grid2" style="padding:10px 16px 12px;gap:8px">
@@ -625,7 +625,9 @@ function drawShipCart() {
   let sum = 0, units = 0; ids.forEach((id) => { const p = S.catalog.find((x) => x.id == id); sum += p.price * C[id]; units += C[id] });
   const owner = S.staff === "owner";
   const debt = owner && S.data && S.data.dealer.id === S.ship.dealer.id ? Number(S.data.summary.balance || 0) : null;
-  bar.innerHTML = `<section class="cart" aria-label="Итог отгрузки">
+  const wide = window.matchMedia("(min-width:900px)").matches;
+  const lines = wide ? `<h2 class="h" style="font-size:26px">Отгрузка</h2><div class="lines">${ids.map((id) => { const p = S.catalog.find((x) => x.id == id); return `<div class="ln"><span>${esc(p.name)} · ${esc(p.size)}<br><span class="muted">${C[id]} шт${owner ? ` × ${money(p.price)}` : ""}</span></span>${owner ? `<b class="num" style="font-size:17px;white-space:nowrap">${money(p.price * C[id])}</b>` : ""}</div>` }).join("")}</div>` : "";
+  bar.innerHTML = `<section class="cart" aria-label="Итог отгрузки">${lines}
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">${ids.length} поз. · ${units} шт · <button id="clr" style="border:none;background:none;color:var(--navy);font-weight:600;padding:0">очистить</button></span><span class="num" style="font-size:28px">${money(sum)} сум</span></div>
     ${debt != null ? `<span class="sm" style="color:#3B4352">Долг после отгрузки: ${money(debt + sum)} сум</span>` : ""}
     <button class="btn btn-navy" id="doShip">${owner ? "Провести отгрузку" : "Отправить на утверждение"}</button></section>`;
