@@ -965,7 +965,7 @@ function renderPick() {
       ${P.open === x.id ? `<div style="display:flex;gap:10px;align-items:center;padding:4px 0 12px 40px"><span class="sm">Сколько есть:</span><div class="step"><button data-sm="${x.id}" aria-label="Меньше">−</button><input value="${x.v ?? 0}" readonly aria-label="Собрано"><button data-sp="${x.id}" aria-label="Больше">+</button></div><button class="btn btn-light" data-sclr="${x.id}" style="width:auto;height:40px;padding:0 12px">Снять</button></div>` : !d ? `<div style="padding:0 0 10px 40px"><button class="lnk" data-short="${x.id}">Не хватает — указать, сколько есть</button></div>` : ""}` }).join("") : `<div class="muted" style="padding:20px 0;text-align:center">Всё отмечено 👍</div>`}
   </section>
   ${shortRows.length ? `<div class="sm" style="color:var(--wait);font-weight:600;padding:0 4px">Не хватает: ${shortRows.length} поз. — при оформлении напишите причину, правка уйдёт на согласование.</div>` : ""}
-  <button class="btn btn-dark" id="pkgo" ${st.marked === st.n ? "" : "disabled"}>${st.marked < st.n ? `Отметьте все позиции · осталось ${st.n - st.marked}` : "Оформить отгрузку по собранному"}</button>
+  ${st.marked < st.n ? `<div style="text-align:center;font-weight:700;font-size:16px;padding:10px 0">Осталось отметить: ${st.n - st.marked}</div>` : `<button class="btn btn-dark" id="pkgo">Оформить отгрузку по собранному</button>`}
   </main>`;
   document.querySelectorAll("[data-flt]").forEach((b) => b.onclick = () => { P.onlyLeft = b.dataset.flt === "1"; haptic(); draw() });
   document.querySelectorAll("[data-pk]").forEach((b) => b.onclick = () => { const id = b.dataset.pk; P.open = null; haptic(); save(id, o.pick[id] !== undefined ? null : w[id]) });
@@ -973,7 +973,7 @@ function renderPick() {
   document.querySelectorAll("[data-sm]").forEach((b) => b.onclick = () => { const id = b.dataset.sm; if ((o.pick[id] ?? 0) > 0) { haptic(); save(id, (o.pick[id] ?? 0) - 1) } });
   document.querySelectorAll("[data-sp]").forEach((b) => b.onclick = () => { const id = b.dataset.sp, v = (o.pick[id] ?? 0) + 1; if (v <= w[id]) { haptic(); if (v === w[id]) P.open = null; save(id, v) } });
   document.querySelectorAll("[data-sclr]").forEach((b) => b.onclick = () => { P.open = null; haptic(); save(b.dataset.sclr, null) });
-  $("#pkgo").onclick = async () => { await PICKQ; shipFromOrder(o, w, true) };
+  if ($("#pkgo")) $("#pkgo").onclick = async () => { await PICKQ; shipFromOrder(o, w, true) };
 }
 
 function renderShipSel() {
