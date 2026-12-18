@@ -704,7 +704,7 @@ function drawCart() {
 
 // ================= сотрудники =================
 async function refreshCounts() { try { S.counts = await api("s_counts"); renderNav() } catch (e) {} }
-function startShip(dealer, orderId, cart) { S.ship = { dealer, orderId, cart: { ...cart } }; S.q = ""; S.cat = "Все"; S.brand = "Все"; S.cartOpen = false; go("ship") }
+function startShip(dealer, orderId, cart) { S.ship = { dealer, orderId, cart: { ...cart }, orig: orderId ? { ...cart } : null }; S.q = ""; S.cat = "Все"; S.brand = "Все"; S.cartOpen = false; go("ship") }
 // корзина: открыть список собранного / вернуться к товарам
 function openCart(on) { S.cartOpen = on; haptic(); renderOrder(); setBack(); window.scrollTo(0, 0) }
 function drawShipCart() {
@@ -715,28 +715,39 @@ function drawShipCart() {
   const owner = S.staff === "owner";
   if (!S.cartOpen) { bar.innerHTML = cbar(ids.length, units, sum, "Проверить"); $("#goCart").onclick = () => openCart(true); return }
   const debt = owner && S.data && S.data.dealer.id === S.ship.dealer.id ? Number(S.data.summary.balance || 0) : null;
+  // сотрудник по подтверждённому заказу: совпало — акт проводится сразу; изменил состав — нужна причина и согласование
+  const O = S.ship.orig, chg = !owner && O ? [...new Set([...Object.keys(O), ...ids])].filter((id) => (O[id] || 0) !== (C[id] || 0)) : [];
+  const mode = owner ? "owner" : O ? (chg.length ? "change" : "direct") : "pending";
+  const btnTxt = { owner: "Провести отгрузку", direct: "Провести отгрузку", change: "Отправить правку на согласование", pending: "Отправить на утверждение" }[mode];
+  const chgBox = mode === "change" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:12px;padding:10px 12px;line-height:1.5"><b>Состав отличается от подтверждённого заказа:</b>${chg.map((id) => { const p = S.catalog.find((x) => x.id == id); return `<br>• ${esc(p ? p.name : "№" + id)}${p ? " · " + esc(p.size) : ""} — ${!O[id] ? `<b>добавлено ${C[id]} шт</b>` : !C[id] ? "<b>убрано</b>" : `${O[id]} → <b>${C[id]} шт</b>`}` }).join("")}</div>
+    <label class="sm" style="font-weight:600" for="chgWhy">Почему изменили — увидят Сардор и Кямран</label><textarea id="chgWhy" class="inp" rows="2" placeholder="Например: магния B6 на складе только 10 шт">${esc(S.ship.why || "")}</textarea>` : "";
   bar.innerHTML = `<section class="cart page" aria-label="Итог отгрузки">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">${ids.length} поз. · ${units} шт · <button id="clr" style="border:none;background:none;color:var(--navy);font-weight:600;padding:0">очистить</button></span><span class="num" style="font-size:28px">${money(sum)} сум</span></div>
     ${debt != null ? `<span class="sm" style="color:#3B4352">Долг после отгрузки: ${money(debt + sum)} сум</span>` : ""}
-    <div class="grid2"><button class="btn btn-light" id="addMore">${ic("plus")}Добавить ещё</button><button class="btn btn-navy" id="doShip">${owner ? "Провести отгрузку" : "Отправить на утверждение"}</button></div></section>`;
+    <div class="grid2"><button class="btn btn-light" id="addMore">${ic("plus")}Добавить ещё</button><button class="btn btn-navy" id="doShip">${btnTxt}</button></div>${chgBox}</section>`;
+  if ($("#chgWhy")) $("#chgWhy").oninput = (e) => { S.ship.why = e.target.value };
   $("#addMore").onclick = () => openCart(false);
   $("#clr").onclick = async () => { if (!(await confirmBox("Очистить список?"))) return; S.ship.cart = {}; drawList() };
   $("#doShip").onclick = async () => {
     const who = `${S.ship.dealer.name}${S.ship.dealer.account_label ? " · " + S.ship.dealer.account_label : ""}`;
     const lack = ids.map((id) => S.catalog.find((x) => x.id == id)).filter((p) => hasStock(p) && C[p.id] > stockN(p));
     if (lack.length && !(await confirmBox(`По Billz на складе не хватает: ${lack.map((p) => `${p.name} (${p.size}) — есть ${stockN(p)} шт`).join("; ")}. Всё равно продолжить?`))) return;
-    if (!(await confirmBox(owner ? `Провести отгрузку для ${who}: ${ids.length} поз., ${units} шт на ${money(sum)} сум? Акт сразу попадёт в долг и уйдёт дилеру.` : `Отправить акт для ${who} на ${money(sum)} сум на утверждение руководителю?`))) return;
+    const why = (S.ship.why || "").trim();
+    if (mode === "change" && !why) { $("#chgWhy").focus(); return alertBox("Напишите, почему изменили состав заказа.") }
+    if (!(await confirmBox({ owner: `Провести отгрузку для ${who}: ${ids.length} поз., ${units} шт на ${money(sum)} сум? Акт сразу попадёт в долг и уйдёт дилеру.`, direct: `Провести акт для ${who} точно по подтверждённому заказу: ${ids.length} поз., ${units} шт? Акт сразу уйдёт дилеру.`, change: `Отправить правку заказа ${who} на согласование Сардору и Кямрану?`, pending: `Отправить акт для ${who} на ${money(sum)} сум на утверждение руководителю?` }[mode]))) return;
     const b = $("#doShip"); b.disabled = true; b.textContent = "Отправляем…";
     try {
-      const r = await api("s_ship", { dealerId: S.ship.dealer.id, orderId: S.ship.orderId, items: ids.map((id) => ({ product_id: Number(id), qty: C[id] })) });
+      const r = await api("s_ship", { dealerId: S.ship.dealer.id, orderId: S.ship.orderId, items: ids.map((id) => ({ product_id: Number(id), qty: C[id] })), comment: why });
       try { tg.HapticFeedback.notificationOccurred("success") } catch (e) {}
       S.doneMsg = r.pending
-        ? { title: "Отправлено на утверждение", text: `Акт для ${esc(who)} на ${money(r.total)} сум ждёт утверждения руководителя. Дилер получит его после утверждения.`, linkText: "Готово" }
+        ? (r.change ? { title: "Правка на согласовании", text: `Изменённый заказ ${esc(who)} ушёл Сардору и Кямрану. Когда согласуют — акт проведётся и дилер его получит; если отклонят — заказ вернётся к вам в прежнем составе.`, linkText: "Готово" }
+          : { title: "Отправлено на утверждение", text: `Акт для ${esc(who)} на ${money(r.total)} сум ждёт утверждения руководителя. Дилер получит его после утверждения.`, linkText: "Готово" })
+        : r.balance === undefined ? { title: `Акт №${r.act_no} проведён`, text: `${esc(who)} · точно по подтверждённому заказу. Дилер получил акт в Telegram.`, linkText: "Готово" }
         : { title: `Акт №${r.act_no} проведён`, text: `${esc(who)} · ${money(r.total)} сум<br>Долг дилера теперь: <b>${money(r.balance)} сум</b>. Дилер получил акт в Telegram.`, linkText: "Готово" };
       S.doneMsg.link = S.dealerId && S.data ? "home" : (S.staff === "ops" ? "s_orders" : "s_dealers");
       S.ship = null; if (S.dealerId && S.data) await reload();
       refreshCounts(); go("done");
-    } catch (e) { b.disabled = false; b.textContent = owner ? "Провести отгрузку" : "Отправить на утверждение"; alertBox(e.status === 409 ? "Этот заказ уже обработан." : "Не удалось провести. Попробуйте ещё раз.") }
+    } catch (e) { b.disabled = false; b.textContent = btnTxt; alertBox(e.code === "comment" ? "Напишите, почему изменили состав заказа." : e.code === "not_approved" ? "Заказ ещё не подтверждён руководителем." : e.status === 409 ? "Этот заказ уже обработан." : "Не удалось провести. Попробуйте ещё раз.") }
   };
 }
 const alertBox = (t) => { try { tg.showAlert(t) } catch (e) { alert(t) } };
@@ -811,9 +822,10 @@ function drawCheck([pays, acts]) {
     </section>`).join("") : `<div class="card muted">Новых оплат нет.</div>`}
     <h2 class="h muted" style="font-size:22px;margin:10px 4px 0">Акты на утверждение · ${A.length}</h2>
     ${A.length ? A.map((a) => `<section class="card" style="display:flex;flex-direction:column;gap:8px">
-      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(a.dealers)}</div><div class="sm muted">${acc(a.dealers)}собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
+      <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${a.order_id ? "✏️ Правка заказа · " : ""}${dn(a.dealers)}</div><div class="sm muted">${acc(a.dealers)}собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
+      ${a.order_id ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:12px;padding:10px 12px;line-height:1.5"><b>Изменения против подтверждённого заказа:</b>${(a.diff || []).map((x) => `<br>• ${esc(x.name)}${x.size ? " · " + esc(x.size) : ""} — ${!x.order ? `<b>добавлено ${x.act} шт</b>` : !x.act ? "<b>убрано</b>" : `${x.order} → <b>${x.act} шт</b>`}`).join("")}<br>Причина: ${esc(a.comment || "—")}</div><div class="sm muted">Акт после правки:</div>` : ""}
       <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
-      <div class="grid2"><button class="btn btn-dark" style="height:46px" data-aok="${a.id}" data-sum="${a.total}">Утвердить</button><button class="btn btn-light" style="height:46px" data-ano="${a.id}">Отклонить</button></div>
+      <div class="grid2"><button class="btn btn-dark" style="height:46px" data-aok="${a.id}" data-sum="${a.total}">${a.order_id ? "Согласовать" : "Утвердить"}</button><button class="btn btn-light" style="height:46px" data-ano="${a.id}" data-chg="${a.order_id ? 1 : ""}">Отклонить</button></div>
     </section>`).join("") : `<div class="card muted">Актов на утверждение нет.</div>`}
   </main>`;
   document.querySelectorAll("[data-ph]").forEach((b) => b.onclick = async () => {
@@ -846,8 +858,21 @@ function drawCheck([pays, acts]) {
     try { const r = await api("s_act_review", { actId: b.dataset.aok, ok: true }); alertBox(`Акт №${r.act_no} проведён. Долг дилера: ${money(r.balance)} сум.`); renderCheck() } catch (e) { alertBox(e.status === 409 ? "Этот акт уже обработан." : "Не получилось, попробуйте ещё раз."); renderCheck() }
   });
   document.querySelectorAll("[data-ano]").forEach((b) => b.onclick = async () => {
+    let note = null;
+    if (b.dataset.chg) {
+      // отказ по правке: необязательный комментарий Диёру, заказ возвращается ему в прежнем составе
+      const sec = b.closest("section"); if (sec.querySelector(".rj")) return;
+      const box = document.createElement("div"); box.className = "rj"; box.style.cssText = "display:flex;flex-direction:column;gap:8px";
+      box.innerHTML = `<label class="sm" style="font-weight:600" for="rn_${b.dataset.ano}">Комментарий Диёру — необязательно</label><textarea id="rn_${b.dataset.ano}" class="inp" rows="2" placeholder="Например: собери как в заказе, магний довезут завтра"></textarea><button class="btn" style="height:46px;background:var(--badbg);color:var(--bad)">Отклонить правку</button>`;
+      sec.appendChild(box);
+      box.querySelector("button").onclick = async () => {
+        note = box.querySelector("textarea").value.trim() || null;
+        try { await api("s_act_review", { actId: b.dataset.ano, ok: false, note }); renderCheck() } catch (e) { alertBox(e.status === 409 ? "Этот акт уже обработан." : "Не получилось."); renderCheck() }
+      };
+      return;
+    }
     if (!(await confirmBox("Отклонить акт? В долг он не попадёт, сотрудник получит уведомление."))) return;
-    try { await api("s_act_review", { actId: b.dataset.ano, ok: false }); renderCheck() } catch (e) { alertBox(e.status === 409 ? "Этот акт уже обработан." : "Не получилось."); renderCheck() }
+    try { await api("s_act_review", { actId: b.dataset.ano, ok: false, note }); renderCheck() } catch (e) { alertBox(e.status === 409 ? "Этот акт уже обработан." : "Не получилось."); renderCheck() }
   });
 }
 
@@ -858,21 +883,29 @@ function renderOrders() {
 function drawOrders(r) {
   const pm = new Map(r.products.map((p) => [p.id, p]));
   $("#app").innerHTML = `
-  <header class="page-h"><h1 class="h">Заказы</h1><p>Новые заявки дилеров · ${r.orders.length}</p></header>
+  <header class="page-h"><h1 class="h">Заказы</h1><p>${S.staff === "owner" ? "Заявки дилеров" : "Подтверждённые заказы дилеров"} · ${r.orders.length}</p></header>
   <main class="wrap" style="padding-top:8px">
     ${r.orders.length ? r.orders.map((o) => { const its = (o.items || []).filter((i) => pm.has(i.product_id)); const sum = its.reduce((a, i) => a + pm.get(i.product_id).price * i.qty, 0); return `
     <section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${acc(o.dealers)}${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
       ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
-      <div class="grid2"><button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>
-    </section>` }).join("") : `<div class="card muted">Новых заказов нет.</div>`}
+      ${o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
+        : o.status === "approved" ? `<div class="sm" style="background:#E3F1E8;color:#1F6B44;border-radius:10px;padding:8px 10px">✅ Подтверждён — к сборке</div>${S.staff === "owner" ? `<div class="grid2"><button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>` : `<button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button>`}`
+        : `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">✏️ Правка состава на согласовании${S.staff === "owner" ? " — решите в разделе «Проверка»" : " у Сардора или Кямрана"}</div>`}
+    </section>` }).join("") : `<div class="card muted">${S.staff === "owner" ? "Открытых заказов нет." : "Подтверждённых заказов нет."}</div>`}
   </main>`;
   document.querySelectorAll("[data-ship]").forEach((b) => b.onclick = async () => {
     const o = r.orders.find((x) => x.id === b.dataset.ship);
     if (!S.catalog) { try { S.catalog = (await api("catalog")).products } catch (e) { return alertBox("Не удалось загрузить каталог.") } }
     const cart = {}; (o.items || []).forEach((i) => { cart[i.product_id] = (cart[i.product_id] || 0) + i.qty });
     startShip({ id: o.dealer_id, name: o.dealers?.name, account_label: o.dealers?.account_label }, o.id, cart);
+  });
+  document.querySelectorAll("[data-oa]").forEach((b) => b.onclick = async () => {
+    const o = r.orders.find((x) => x.id === b.dataset.oa);
+    if (!(await confirmBox(`Подтвердить заказ ${o.dealers?.name || ""}? Он уйдёт Диёру на сборку.`))) return;
+    b.disabled = true;
+    try { await api("s_order_approve", { orderId: o.id }); haptic("medium"); renderOrders() } catch (e) { alertBox(e.status === 409 ? "Заказ уже обработан." : "Не получилось."); renderOrders() }
   });
   document.querySelectorAll("[data-ox]").forEach((b) => b.onclick = async () => {
     if (!(await confirmBox("Отменить этот заказ? Дилер получит уведомление об отмене."))) return;
