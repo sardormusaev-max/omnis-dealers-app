@@ -89,6 +89,7 @@ textarea.inp{height:auto;padding:12px 14px;resize:none}
 .thumb{width:60px;height:60px;border-radius:12px;background:#fff;object-fit:contain;flex-shrink:0;border:1px solid var(--light)}
 .thumb.sm{width:44px;height:44px;border-radius:10px}
 .catbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;border-radius:14px;border:1px solid var(--line);background:#fff;padding:0 14px;font-weight:600;font-size:14px;width:100%}
+.sheet>*{flex-shrink:0}
 .sheet-bg{position:fixed;inset:0;background:rgba(17,31,50,.45);z-index:10;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:#fff;border-radius:22px 22px 0 0;width:100%;max-width:520px;max-height:80vh;overflow:auto;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
 .sheet .opt{display:flex;justify-content:space-between;align-items:center;width:100%;height:48px;border:none;background:none;border-bottom:1px solid var(--light);font-size:15px;font-weight:500;padding:0 4px;text-align:left}
@@ -898,7 +899,7 @@ function drawOrders(r) {
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${acc(o.dealers)}${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
       ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
-      ${o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
+      ${o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><button class="btn btn-light" style="height:46px" data-oe="${o.id}">✏️ Изменить состав</button><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
         : o.status === "approved" ? (() => { const g = pickStat(o, pm); return `<div class="sm" style="background:#E3F1E8;color:#1F6B44;border-radius:10px;padding:8px 10px">✅ Подтверждён — к сборке</div>
           ${g.marked ? `<div style="display:flex;flex-direction:column;gap:6px"><div class="sm" style="display:flex;justify-content:space-between"><span><b>Сборка: ${g.ok} / ${g.n}</b>${o.pick_by_name ? ` · ${esc(o.pick_by_name)}` : ""}</span>${g.short ? `<span style="color:var(--wait);font-weight:600">не хватает ${g.short}</span>` : ""}</div><div class="pkbar"><i style="width:${Math.round(g.ok / g.n * 100)}%"></i></div></div>` : ""}
           <button class="btn ${g.marked === g.n ? "btn-light" : "btn-dark"}" style="height:46px" data-pick="${o.id}">📋 ${g.marked ? (g.marked === g.n ? "Список сборки" : "Продолжить сборку") : "Собрать по списку"}</button>
@@ -913,6 +914,7 @@ function drawOrders(r) {
     shipFromOrder(o, cart);
   });
   document.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => { S.pickO = { o: r.orders.find((x) => x.id === b.dataset.pick), pm, onlyLeft: false, open: null }; go("pick") });
+  document.querySelectorAll("[data-oe]").forEach((b) => b.onclick = () => editOrderSheet(r.orders.find((x) => x.id === b.dataset.oe), pm));
   document.querySelectorAll("[data-oa]").forEach((b) => b.onclick = async () => {
     const o = r.orders.find((x) => x.id === b.dataset.oa);
     if (!(await confirmBox(`Подтвердить заказ ${o.dealers?.name || ""}? Он уйдёт Диёру на сборку.`))) return;
@@ -940,6 +942,64 @@ async function shipFromOrder(o, cartFull, usePick = S.staff !== "owner") {
   startShip({ id: o.dealer_id, name: o.dealers?.name, account_label: o.dealers?.account_label }, o.id, cart, cartFull, usePick);
 }
 let PICKQ = Promise.resolve();
+// ---- правка состава нового заказа руководителем (до подтверждения): количество, убрать, вернуть, добавить из каталога
+async function editOrderSheet(o, pm) {
+  if (!S.catalog) { try { S.catalog = (await api("catalog")).products } catch (e) { return alertBox("Не удалось загрузить каталог.") } }
+  const cat = new Map(S.catalog.map((p) => [p.id, p]));
+  const P = (id) => pm.get(id) || cat.get(id) || { id, name: "№" + id, size: "", price: 0, stock: null };
+  const orig = new Map(); (o.items || []).forEach((i) => orig.set(i.product_id, (orig.get(i.product_id) || 0) + Number(i.qty)));
+  const rows = [...orig.keys()], q = Object.fromEntries(rows.map((id) => [id, orig.get(id)]));
+  const add = []; let search = "", note = "";
+  const lim = (id) => { const p = P(id); return Math.max(orig.get(id) || 0, hasStock(p) ? stockN(p) : 9999) };
+  const total = () => rows.reduce((s, id) => s + q[id] * Number(P(id).price || 0), 0) + add.reduce((s, a) => s + a.qty * Number(P(a.id).price || 0), 0);
+  const changed = () => add.length > 0 || rows.some((id) => q[id] !== orig.get(id));
+  const left = () => rows.filter((id) => q[id] > 0).length + add.length;
+  const step = (k, n, kind) => `<div class="step"><button data-${kind}m="${k}" aria-label="Меньше">−</button><input value="${n}" readonly aria-label="Количество"><button data-${kind}p="${k}" aria-label="Больше">+</button></div>`;
+  const pic = (id) => `<img class="thumb sm" src="img/${id}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`;
+  const was = (id) => q[id] !== orig.get(id) ? ` · <b style="color:var(--wait)">было ${orig.get(id)}</b>` : "";
+  const bg = document.createElement("div"); bg.className = "sheet-bg";
+  const draw = () => {
+    const have = new Set([...rows, ...add.map((a) => a.id)]), t = search.trim().toLowerCase();
+    const found = t.length >= 2 ? S.catalog.filter((p) => !have.has(p.id) && inStock(p) && `${p.brand} ${ruName(p.name)} ${p.name} ${p.size}`.toLowerCase().includes(t)).slice(0, 8) : [];
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Изменить состав заказа" style="display:flex;flex-direction:column;gap:12px;max-height:90vh">
+      <h2 class="h" style="font-size:24px;margin:0">Изменить состав</h2>
+      <div class="sm muted">${esc(o.dealers?.name || "")} · заказ ещё не подтверждён · дилер получит список изменений</div>
+      <div>${rows.map((id) => { const p = P(id), n = q[id], off = n === 0; return `<div class="item" style="align-items:center;padding:8px 0${off ? ";opacity:.45" : ""}"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(id)}<div style="min-width:0"><div class="n" style="font-size:13px${off ? ";text-decoration:line-through" : ""}">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум${was(id)}</div></div></div>
+        ${off ? `<button class="btn btn-light" data-back="${id}" style="width:auto;padding:8px 12px">Вернуть</button>` : `<div style="display:flex;gap:6px;align-items:center">${step(id, n, "")}<button class="add" data-x="${id}" aria-label="Убрать позицию">✕</button></div>`}</div>` }).join("")}
+      ${add.map((a, k) => { const p = P(a.id); return `<div class="item" style="align-items:center;padding:8px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(a.id)}<div style="min-width:0"><div class="n" style="font-size:13px">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум · <b style="color:var(--ok)">добавлено</b></div></div></div><div style="display:flex;gap:6px;align-items:center">${step(k, a.qty, "a")}<button class="add" data-ax="${k}" aria-label="Убрать">✕</button></div></div>` }).join("")}</div>
+      <div class="field"><label for="esrch">Добавить товар</label><input class="inp" id="esrch" placeholder="Название или вкус, от 2 букв" value="${esc(search)}" autocomplete="off"></div>
+      ${found.map((p) => `<button class="btn btn-light" data-addp="${p.id}" style="text-align:left;justify-content:flex-start;height:auto;padding:10px 12px;font-size:14px">+ ${esc(ruName(p.name))} · ${esc(p.size)}${hasStock(p) ? ` <span class="muted">· на складе ${stockN(p)}</span>` : ""}</button>`).join("")}
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">По прайсу</span><span class="num" style="font-size:24px">${money(total())} сум</span></div>
+      ${left() ? "" : `<div class="sm" style="background:var(--badbg);color:var(--bad);border-radius:12px;padding:10px 12px">Нельзя убрать все позиции — для этого отмените заказ.</div>`}
+      <div class="field"><label for="enote">Комментарий дилеру <span class="muted" style="font-weight:400">— необязательно</span></label><textarea class="inp" id="enote" rows="2" placeholder="Например: батончиков сейчас 120 шт">${esc(note)}</textarea></div>
+      <button class="btn btn-navy" id="esave" ${left() && changed() ? "" : "disabled"}>Сохранить изменения</button><button class="btn btn-light" id="eno">Отмена</button></div>`;
+    const si = bg.querySelector("#esrch"); si.oninput = () => { search = si.value; const pos = si.selectionStart; draw(); const n = bg.querySelector("#esrch"); n.focus(); n.setSelectionRange(pos, pos) };
+    bg.querySelector("#enote").oninput = (e) => { note = e.target.value };
+    bg.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { const k = +b.dataset.m; if (q[k] > 1) { q[k]--; haptic(); draw() } });
+    bg.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { const k = +b.dataset.p; if (q[k] < lim(k)) { q[k]++; haptic(); draw() } else alertBox(`На складе ${stockN(P(k))} шт.`) });
+    bg.querySelectorAll("[data-x]").forEach((b) => b.onclick = () => { q[+b.dataset.x] = 0; haptic(); draw() });
+    bg.querySelectorAll("[data-back]").forEach((b) => b.onclick = () => { const k = +b.dataset.back; q[k] = orig.get(k); haptic(); draw() });
+    bg.querySelectorAll("[data-am]").forEach((b) => b.onclick = () => { const a = add[+b.dataset.am]; if (a.qty > 1) { a.qty--; haptic(); draw() } });
+    bg.querySelectorAll("[data-ap]").forEach((b) => b.onclick = () => { const a = add[+b.dataset.ap]; if (a.qty < lim(a.id)) { a.qty++; haptic(); draw() } else alertBox(`На складе ${stockN(P(a.id))} шт.`) });
+    bg.querySelectorAll("[data-ax]").forEach((b) => b.onclick = () => { add.splice(+b.dataset.ax, 1); haptic(); draw() });
+    bg.querySelectorAll("[data-addp]").forEach((b) => b.onclick = () => { add.push({ id: +b.dataset.addp, qty: 1 }); search = ""; haptic(); draw() });
+    bg.querySelector("#eno").onclick = () => bg.remove();
+    bg.querySelector("#esave").onclick = async () => {
+      if (!(await confirmBox(`Сохранить новый состав заказа ${o.dealers?.name || ""}? По прайсу ${money(total())} сум. Дилер получит список изменений, заказ останется на подтверждении.`))) return;
+      const b = bg.querySelector("#esave"); b.disabled = true; b.textContent = "Сохраняю…";
+      const items = [...rows.filter((id) => q[id] > 0).map((id) => ({ product_id: id, qty: q[id] })), ...add.map((a) => ({ product_id: a.id, qty: a.qty }))];
+      try { await api("s_order_edit", { orderId: o.id, items, note: note.trim() }); bg.remove(); haptic("medium"); renderOrders() }
+      catch (e) {
+        b.disabled = false; b.textContent = "Сохранить изменения";
+        if (e.code === "stock") return alertBox("Не хватает на складе:\n" + (e.data.short || []).map((x) => `${ruName(P(x.id).name)}: есть ${x.stock} шт`).join("\n"));
+        if (e.code === "state") { bg.remove(); alertBox("Заказ уже подтверждён или отменён. Обновляю список."); return renderOrders() }
+        alertBox({ no_changes: "Вы ничего не изменили.", empty: "Нельзя убрать все позиции.", product: "Товар недоступен в каталоге." }[e.code] || "Не получилось сохранить. Попробуйте ещё раз.");
+      }
+    };
+  };
+  bg.onclick = (e) => { if (e.target === bg) bg.remove() };
+  document.body.appendChild(bg); draw();
+}
 function renderPick() {
   const P = S.pickO; if (!P) return go("s_orders");
   const o = P.o, pm = P.pm, w = orderNeed(o); o.pick = o.pick || {};
