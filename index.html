@@ -477,6 +477,8 @@ async function renderAct() {
     const r = await api("shipment", { shipmentId: S.sel });
     const s = r.shipment, items = r.items, units = items.reduce((a, i) => a + i.qty, 0);
     const before = r.debtAfter != null ? Number(r.debtAfter) - Number(s.total) : null;
+    const cut = (i) => i.price_was != null && Number(i.price_was) > Number(i.price);  // цену снизили — старую показываем зачёркнутой
+    const disc = items.reduce((a, i) => a + (cut(i) ? i.qty * (Number(i.price_was) - Number(i.price)) : 0), 0);
     $("#app").innerHTML = `
     <div class="back"><button id="bk" aria-label="Назад к отгрузкам">${ic("back", "#111F32", 22)}</button><h1 class="h" style="font-size:34px">Акт №${s.act_no}</h1><span class="sm muted" style="margin-left:4px;padding-top:4px">${dmy(s.act_date)}</span></div>
     <main class="wrap" style="padding-top:8px">
@@ -486,7 +488,8 @@ async function renderAct() {
         <div><div class="lbl" style="font-size:11px">Долг после</div><div class="num" style="font-size:24px">${r.debtAfter != null ? money(r.debtAfter) : "—"}</div></div></div></section>
       <section class="card">
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:8px"><h2 class="h" style="font-size:24px">Товары</h2><span class="sm muted">${items.length} поз. · ${units} шт</span></div>
-        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'">` : ""}<div><div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${money(i.price)}</div></div></div><span class="num s">${money(i.amount)}</span></div>`).join("")}
+        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'">` : ""}<div><div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${cut(i) ? `<s>${money(i.price_was)}</s> <b style="color:var(--ok)">${money(i.price)}</b>` : money(i.price)}</div></div></div><span class="num s" style="text-align:right">${cut(i) ? `<s class="muted" style="display:block;font-size:.7em">${money(i.qty * i.price_was)}</s>` : ""}${money(i.amount)}</span></div>`).join("")}
+        ${disc ? `<div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:1px solid var(--line)"><span class="muted">Без скидки</span><s class="num muted" style="font-size:20px">${money(Number(s.total) + disc)}</s></div><div style="display:flex;justify-content:space-between;align-items:baseline;padding:4px 0 12px"><span style="font-weight:600;color:var(--ok)">Скидка</span><span class="num" style="font-size:20px;color:var(--ok)">−${money(disc)}</span></div>` : ""}
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:2px solid var(--dark)"><span style="font-weight:600">Итого</span><span class="num" style="font-size:26px">${money(s.total)} сум</span></div>
       </section>
       ${S.staff === "owner" && s.kind === "act" && "billz_order_no" in s ? `<section class="card" id="bzc" style="display:flex;flex-direction:column;gap:10px">${billzBlock(s)}</section>` : ""}
