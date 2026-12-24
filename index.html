@@ -325,7 +325,7 @@ function onBack() {
   if (S.view === "act") return go("acts");
   if (S.view === "pick") return go("s_orders");
   if (["pay", "apay"].includes(S.view)) return go("home");
-  if (S.view === "ship" || S.view === "done") return S.dealerId && S.data ? go("home") : go(S.staff === "ops" ? "s_orders" : "s_dealers");
+  if (S.view === "ship" || S.view === "done") return S.dealerId && S.data ? go("home") : go(S.staff === "ops" ? "s_orders" : S.staff === "sales" ? "s_shipsel" : "s_dealers");
   if (S.view === "s_acc") return toStaff("s_dealers");
   if (S.staff && S.dealerId) return S.data && (S.data.accounts || []).length > 1 && S.accGroup ? toStaff("s_acc") : toStaff("s_dealers");
 }
@@ -339,6 +339,7 @@ function renderNav() {
     const c = S.counts || {};
     const tabs = S.staff === "owner"
       ? [["s_dealers", "users", "Дилеры", 0], ["s_check", "check2", "Проверка", (c.payments || 0) + (c.acts || 0)], ["s_orders", "inbox", "Заказы", c.orders || 0], ["s_shipsel", "truck", "Отгрузка", 0]]
+      : S.staff === "sales" ? [["s_shipsel", "plus", "Новый заказ", 0], ["s_orders", "inbox", "Мои заказы", 0]]
       : [["s_orders", "inbox", "Заказы", c.orders || 0], ["s_shipsel", "truck", "Отгрузка", 0]];
     n.style.gridTemplateColumns = `repeat(${tabs.length},1fr)`;
     const cur = S.view === "ship" ? "s_shipsel" : S.view === "s_acc" ? "s_dealers" : S.view;
@@ -729,25 +730,33 @@ function drawShipCart() {
   const debt = owner && S.data && S.data.dealer.id === S.ship.dealer.id ? Number(S.data.summary.balance || 0) : null;
   // сотрудник по подтверждённому заказу: совпало — акт проводится сразу; изменил состав — нужна причина и согласование
   const O = S.ship.orig, chg = !owner && O ? [...new Set([...Object.keys(O), ...ids])].filter((id) => (O[id] || 0) !== (C[id] || 0)) : [];
-  const mode = owner ? "owner" : O ? (chg.length ? "change" : "direct") : "pending";
-  const btnTxt = { owner: "Провести отгрузку", direct: "Провести отгрузку", change: "Отправить правку на согласование", pending: "Отправить на утверждение" }[mode];
+  const sales = S.staff === "sales", fresh = !S.ship.orderId;
+  const mode = sales ? "sorder" : owner ? (fresh ? "oorder" : "owner") : O ? (chg.length ? "change" : "direct") : "pending";
+  const btnTxt = { owner: "Провести отгрузку", oorder: "Отправить Диёру на сборку", sorder: "Отправить на подтверждение", direct: "Провести отгрузку", change: "Отправить правку на согласование", pending: "Отправить на утверждение" }[mode];
+  const noteBox = mode === "oorder" || mode === "sorder" ? `<label class="sm" style="font-weight:600" for="ordNote">Комментарий к заказу <span class="muted" style="font-weight:400">— необязательно</span></label><textarea id="ordNote" class="inp" rows="2" placeholder="Например: доставка завтра до 12:00">${esc(S.ship.note || "")}</textarea>` : "";
+  const actNow = mode === "oorder" ? `<button class="btn btn-light" id="actNow" style="height:46px">Провести акт сразу, без сборки</button>` : "";
   const chgBox = mode === "change" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:12px;padding:10px 12px;line-height:1.5"><b>Состав отличается от подтверждённого заказа:</b>${chg.map((id) => { const p = S.catalog.find((x) => x.id == id); return `<br>• ${esc(p ? p.name : "№" + id)}${p ? " · " + esc(p.size) : ""} — ${!O[id] ? `<b>добавлено ${C[id]} шт</b>` : !C[id] ? "<b>убрано</b>" : `${O[id]} → <b>${C[id]} шт</b>`}` }).join("")}</div>
     <label class="sm" style="font-weight:600" for="chgWhy">Почему изменили — увидят Сардор и Кямран</label><textarea id="chgWhy" class="inp" rows="2" placeholder="Например: магния B6 на складе только 10 шт">${esc(S.ship.why || "")}</textarea>` : "";
   bar.innerHTML = `<section class="cart page" aria-label="Итог отгрузки">
     <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">${ids.length} поз. · ${units} шт · <button id="clr" style="border:none;background:none;color:var(--navy);font-weight:600;padding:0">очистить</button></span><span class="num" style="font-size:28px">${money(sum)} сум</span></div>
     ${debt != null ? `<span class="sm" style="color:#3B4352">Долг после отгрузки: ${money(debt + sum)} сум</span>` : ""}
-    <div class="grid2"><button class="btn btn-light" id="addMore">${ic("plus")}Добавить ещё</button><button class="btn btn-navy" id="doShip">${btnTxt}</button></div>${chgBox}</section>`;
+    ${noteBox}<div class="grid2"><button class="btn btn-light" id="addMore">${ic("plus")}Добавить ещё</button><button class="btn btn-navy" id="doShip">${btnTxt}</button></div>${actNow}${chgBox}</section>`;
   if ($("#chgWhy")) $("#chgWhy").oninput = (e) => { S.ship.why = e.target.value };
+  if ($("#ordNote")) $("#ordNote").oninput = (e) => { S.ship.note = e.target.value };
+  if ($("#actNow")) $("#actNow").onclick = () => submitShip("owner");
   $("#addMore").onclick = () => openCart(false);
   $("#clr").onclick = async () => { if (!(await confirmBox("Очистить список?"))) return; S.ship.cart = {}; drawList() };
-  $("#doShip").onclick = async () => {
+  $("#doShip").onclick = () => submitShip(mode);
+  async function submitShip(mode) {
+    const btnTxt = { owner: "Провести акт сразу, без сборки" }[mode] || $("#doShip").textContent;
     const who = `${S.ship.dealer.name}${S.ship.dealer.account_label ? " · " + S.ship.dealer.account_label : ""}`;
     const lack = ids.map((id) => S.catalog.find((x) => x.id == id)).filter((p) => hasStock(p) && C[p.id] > stockN(p));
     if (lack.length && !(await confirmBox(`По Billz на складе не хватает: ${lack.map((p) => `${p.name} (${p.size}) — есть ${stockN(p)} шт`).join("; ")}. Всё равно продолжить?`))) return;
     const why = (S.ship.why || "").trim();
     if (mode === "change" && !why) { $("#chgWhy").focus(); return alertBox("Напишите, почему изменили состав заказа.") }
+    if (mode === "oorder" || mode === "sorder") return submitOrder(mode, who, ids, units, sum);
     if (!(await confirmBox({ owner: `Провести отгрузку для ${who}: ${ids.length} поз., ${units} шт на ${money(sum)} сум? Акт сразу попадёт в долг и уйдёт дилеру.`, direct: `Провести акт для ${who} точно по подтверждённому заказу: ${ids.length} поз., ${units} шт? Акт сразу уйдёт дилеру.`, change: `Отправить правку заказа ${who} на согласование Сардору и Кямрану?`, pending: `Отправить акт для ${who} на ${money(sum)} сум на утверждение руководителю?` }[mode]))) return;
-    const b = $("#doShip"); b.disabled = true; b.textContent = "Отправляем…";
+    const b = $(mode === "owner" && $("#actNow") ? "#actNow" : "#doShip"); b.disabled = true; b.textContent = "Отправляем…";
     try {
       const r = await api("s_ship", { dealerId: S.ship.dealer.id, orderId: S.ship.orderId, items: ids.map((id) => ({ product_id: Number(id), qty: C[id] })), comment: why });
       try { tg.HapticFeedback.notificationOccurred("success") } catch (e) {}
@@ -760,7 +769,27 @@ function drawShipCart() {
       S.ship = null; if (S.dealerId && S.data) await reload();
       refreshCounts(); go("done");
     } catch (e) { b.disabled = false; b.textContent = btnTxt; alertBox(e.code === "pick" ? "Сначала отметьте все позиции в списке сборки." : e.code === "comment" ? "Напишите, почему изменили состав заказа." : e.code === "not_approved" ? "Заказ ещё не подтверждён руководителем." : e.status === 409 ? "Этот заказ уже обработан." : "Не удалось провести. Попробуйте ещё раз.") }
-  };
+  }
+  // заказ от имени клиента: руководитель — сразу Диёру на сборку; торговый менеджер — на подтверждение Сардору или Кямрану
+  async function submitOrder(mode, who, ids, units, sum) {
+    const msg = mode === "oorder"
+      ? `Отправить Диёру на сборку заказ для ${who}: ${ids.length} поз., ${units} шт, по прайсу ${money(sum)} сум? Заказ сразу подтверждён вами. Акт и долг — когда Диёр соберёт и оформит отгрузку.`
+      : `Отправить на подтверждение заказ для ${who}: ${ids.length} поз., ${units} шт, по прайсу ${money(sum)} сум? Его подтвердит Сардор или Кямран, потом Диёр соберёт.`;
+    if (!(await confirmBox(msg))) return;
+    const b = $("#doShip"), t0 = b.textContent; b.disabled = true; b.textContent = "Отправляем…";
+    try {
+      const r = await api("s_order_create", { dealerId: S.ship.dealer.id, items: ids.map((id) => ({ product_id: Number(id), qty: C[id] })), comment: (S.ship.note || "").trim() });
+      try { tg.HapticFeedback.notificationOccurred("success") } catch (e) {}
+      S.doneMsg = r.approved
+        ? { title: "Заказ у Диёра", text: `${esc(who)} · ${ids.length} поз. на ${money(r.total)} сум<br>Диёр получил заказ на сборку. Акт оформится после сборки.`, linkText: "К заказам", link: "s_orders" }
+        : { title: "Отправлено на подтверждение", text: `${esc(who)} · ${ids.length} поз. на ${money(r.total)} сум<br>Заказ ждёт подтверждения Сардора или Кямрана. Статус — в «Мои заказы».`, linkText: "Мои заказы", link: "s_orders" };
+      S.ship = null; delete CACHE.s_orders; go("done");
+    } catch (e) {
+      b.disabled = false; b.textContent = t0;
+      if (e.code === "stock") return alertBox("Не хватает на складе:\n" + (e.data.short || []).map((x) => { const p = S.catalog.find((q) => q.id == x.id); return `${p ? p.name + " · " + p.size : "№" + x.id}: есть ${x.stock} шт` }).join("\n"));
+      alertBox(e.code === "dealer" ? "Клиент недоступен." : "Не получилось отправить заказ. Попробуйте ещё раз.");
+    }
+  }
 }
 const alertBox = (t) => { try { tg.showAlert(t) } catch (e) { alert(t) } };
 
@@ -888,6 +917,7 @@ function drawCheck([pays, acts]) {
   });
 }
 
+const salesStatus = (o) => { const m = { new: ["#FFF4E0", "#8A5300", "🕓 Ждёт подтверждения Сардора или Кямрана"], approved: ["#E3F1E8", "#1F6B44", "✅ Подтверждён — Диёр собирает"], change_requested: ["#FFF4E0", "#8A5300", "✏️ Правка состава на согласовании"], done: ["#E4ECF7", "#193E75", "📦 Отгружен — акт оформлен"], cancelled: ["#FDE7E6", "#8C1D18", "✖ Отменён"] }[o.status] || ["var(--light)", "var(--dark)", o.status]; return `<div class="sm" style="background:${m[0]};color:${m[1]};border-radius:10px;padding:8px 10px">${m[2]}</div>` };
 function renderOrders() {
   refreshCounts();
   swr("s_orders", "s_orders", () => api("s_orders"), drawOrders, "Не удалось загрузить заказы.");
@@ -895,20 +925,21 @@ function renderOrders() {
 function drawOrders(r) {
   const pm = new Map(r.products.map((p) => [p.id, p]));
   $("#app").innerHTML = `
-  <header class="page-h"><h1 class="h">Заказы</h1><p>${S.staff === "owner" ? "Заявки дилеров" : "Подтверждённые заказы дилеров"} · ${r.orders.length}</p></header>
+  <header class="page-h"><h1 class="h">${S.staff === "sales" ? "Мои заказы" : "Заказы"}</h1><p>${S.staff === "owner" ? "Заявки дилеров" : S.staff === "sales" ? "Оформленные вами за 30 дней" : "Подтверждённые заказы дилеров"} · ${r.orders.length}</p></header>
   <main class="wrap" style="padding-top:8px">
     ${r.orders.length ? r.orders.map((o) => { const its = (o.items || []).filter((i) => pm.has(i.product_id)); const sum = its.reduce((a, i) => a + pm.get(i.product_id).price * i.qty, 0); return `
     <section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${acc(o.dealers)}${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
       ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
-      ${o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><button class="btn btn-light" style="height:46px" data-oe="${o.id}">✏️ Изменить состав</button><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
+      ${o.created_by_name ? `<div class="sm muted">📝 Оформил: ${esc(o.created_by_name)}</div>` : ""}${o.comment ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px">💬 ${esc(o.comment)}</div>` : ""}
+      ${S.staff === "sales" ? salesStatus(o) : o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><button class="btn btn-light" style="height:46px" data-oe="${o.id}">✏️ Изменить состав</button><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
         : o.status === "approved" ? (() => { const g = pickStat(o, pm); return `<div class="sm" style="background:#E3F1E8;color:#1F6B44;border-radius:10px;padding:8px 10px">✅ Подтверждён — к сборке</div>
           ${g.marked ? `<div style="display:flex;flex-direction:column;gap:6px"><div class="sm" style="display:flex;justify-content:space-between"><span><b>Сборка: ${g.ok} / ${g.n}</b>${o.pick_by_name ? ` · ${esc(o.pick_by_name)}` : ""}</span>${g.short ? `<span style="color:var(--wait);font-weight:600">не хватает ${g.short}</span>` : ""}</div><div class="pkbar"><i style="width:${Math.round(g.ok / g.n * 100)}%"></i></div></div>` : ""}
           <button class="btn ${g.marked === g.n ? "btn-light" : "btn-dark"}" style="height:46px" data-pick="${o.id}">📋 ${g.marked ? (g.marked === g.n ? "Список сборки" : "Продолжить сборку") : "Собрать по списку"}</button>
           ${S.staff === "owner" ? `<div class="grid2"><button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>` : g.marked === g.n ? `<button class="btn btn-dark" style="height:46px" data-ship="${o.id}">Оформить отгрузку по собранному</button>` : ""}` })()
         : `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">✏️ Правка состава на согласовании${S.staff === "owner" ? " — решите в разделе «Проверка»" : " у Сардора или Кямрана"}</div>`}
-    </section>` }).join("") : `<div class="card muted">${S.staff === "owner" ? "Открытых заказов нет." : "Подтверждённых заказов нет."}</div>`}
+    </section>` }).join("") : `<div class="card muted">${S.staff === "owner" ? "Открытых заказов нет." : S.staff === "sales" ? "Заказов пока нет. Новый — во вкладке «Новый заказ»." : "Подтверждённых заказов нет."}</div>`}
   </main>`;
   document.querySelectorAll("[data-ship]").forEach((b) => b.onclick = async () => {
     const o = r.orders.find((x) => x.id === b.dataset.ship);
@@ -1045,14 +1076,43 @@ function renderShipSel() {
 }
 function drawShipSel(r) {
   $("#app").innerHTML = `
-  <header class="page-h"><h1 class="h">Новая отгрузка</h1><p>Выберите дилера${r.dealers.some((d) => d.account_label) ? " и счёт" : ""}</p></header>
+  <header class="page-h"><h1 class="h">${S.staff === "ops" ? "Новая отгрузка" : "Новый заказ"}</h1><p>${S.staff === "ops" ? "Выберите дилера" : "Для кого заказ — выберите клиента"}${r.dealers.some((d) => d.account_label) ? " и счёт" : ""}</p></header>
   <main class="wrap" style="padding-top:8px">
+    ${S.staff !== "ops" ? `<button class="btn btn-navy" id="newCl" style="height:50px">${ic("plus")}Новый клиент</button>` : ""}
     ${(() => { const gm = new Map(); r.dealers.forEach((d) => { const k = d.group_id || d.id; if (!gm.has(k)) gm.set(k, []); gm.get(k).push(d) }); return [...gm.values()] })().map((g) => g.length === 1
       ? `<button class="act" data-sd="${g[0].id}"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px"><span style="font-size:15px;font-weight:600">${esc(g[0].name)}</span><span class="sm muted">${esc(g[0].city || "")}</span></div>${ic("chev", "#8992A3", 16)}</button>`
       : `<div class="card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px"><div><div style="font-size:15px;font-weight:600">${esc(g[0].name)}</div><div class="sm muted">${esc(g[0].city || "")} · на какой счёт отгрузка?</div></div>
           <div class="grid2">${g.map((d) => `<button class="btn" data-sd="${d.id}" style="height:46px;${accStyle(d.account_label)}">${esc(d.account_label)}</button>`).join("")}</div></div>`).join("")}
   </main>`;
   document.querySelectorAll("[data-sd]").forEach((b) => b.onclick = () => { const d = r.dealers.find((x) => x.id === b.dataset.sd); startShip(d, null, {}) });
+  if ($("#newCl")) $("#newCl").onclick = () => newClientSheet();
+}
+// ---- новый клиент без Telegram: название и город; договор, юрлицо и доступ в бот — позже, история заказов останется на этой карточке
+function newClientSheet() {
+  const bg = document.createElement("div"); bg.className = "sheet-bg";
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Новый клиент" style="display:flex;flex-direction:column;gap:12px">
+    <h2 class="h" style="font-size:24px;margin:0">Новый клиент</h2>
+    <div class="sm muted" style="line-height:1.5">Карточка без Telegram. Договор, юрлицо и доступ в бот добавим позже — все заказы останутся у этого клиента.</div>
+    <div class="field"><label for="ncName">Название</label><input class="inp" id="ncName" placeholder="Например: магазин «Спорт Лайф»" autocomplete="off"></div>
+    <div class="field"><label for="ncCity">Город</label><input class="inp" id="ncCity" placeholder="Ташкент" autocomplete="off"></div>
+    <button class="btn btn-navy" id="ncOk">Добавить и набрать заказ</button><button class="btn btn-light" id="ncNo">Отмена</button></div>`;
+  document.body.appendChild(bg); bg.querySelector("#ncName").focus();
+  bg.onclick = (e) => { if (e.target === bg) bg.remove() };
+  bg.querySelector("#ncNo").onclick = () => bg.remove();
+  bg.querySelector("#ncOk").onclick = async () => {
+    const name = bg.querySelector("#ncName").value.trim(), city = bg.querySelector("#ncCity").value.trim();
+    if (name.length < 2) return alertBox("Напишите название клиента.");
+    const b = bg.querySelector("#ncOk"); b.disabled = true; b.textContent = "Добавляю…";
+    const send = async (force) => {
+      try { const r = await api("s_client_new", { name, city, force }); bg.remove(); delete CACHE.s_shipsel; haptic("medium"); startShip(r.dealer, null, {}) }
+      catch (e) {
+        b.disabled = false; b.textContent = "Добавить и набрать заказ";
+        if (e.code === "exists") { if (await confirmBox(`Клиент «${name}» уже есть в списке. Всё равно создать ещё одного с таким названием?`)) { b.disabled = true; return send(true) } return }
+        alertBox("Не получилось добавить клиента. Попробуйте ещё раз.");
+      }
+    };
+    send(false);
+  };
 }
 
 function renderDone() {
@@ -1220,6 +1280,7 @@ async function boot() {
     S.role = r.role;
     if (r.role === "admin") { S.staff = "owner"; S.adminDealers = r.dealers; S.dealersFresh = true; CACHE.s_dealers = { data: r.dealers, json: JSON.stringify(r.dealers) }; S.view = "s_dealers"; render(); return }
     if (r.role === "ops") { S.staff = "ops"; S.view = "s_orders"; render(); return }
+    if (r.role === "sales") { S.staff = "sales"; S.view = "s_shipsel"; render(); return }
     if (r.role !== "dealer") { $("#app").innerHTML = `<div class="center"><h1 class="h" style="font-size:30px">Нет доступа</h1><p class="muted" style="margin:0">Чтобы подключиться, попросите у менеджера OMNIS ссылку-приглашение и откройте её в Telegram.</p></div>`; return }
     S.data = r; S.dealerId = r.dealer.id; render();
   } catch (e) { $("#app").innerHTML = errBox(e.status === 401 ? "Сессия устарела. Закройте и снова откройте приложение." : "Не удалось загрузить данные.") }
