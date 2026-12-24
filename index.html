@@ -235,6 +235,28 @@ const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const n1 = n % 10; if (n
 const MON = ["ЯНВ","ФЕВ","МАР","АПР","МАЙ","ИЮН","ИЮЛ","АВГ","СЕН","ОКТ","НОЯ","ДЕК"];
 const haptic = (t = "light") => { try { tg.HapticFeedback.impactOccurred(t) } catch (e) {} };
 const saveCart = () => { try { localStorage.setItem("omnis_cart", JSON.stringify(S.cart)) } catch (e) {} };
+// черновик заказа/отгрузки сотрудника (24.12.2026): не пропадает при выходе из каталога и закрытии приложения; копия — в облаке Telegram
+const DRAFT_KEY = "omnis_ship_draft";
+const readDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); return d && d.dealer && d.cart && Object.keys(d.cart).length && Date.now() - d.ts < 14 * 864e5 ? d : null } catch (e) { return null } };
+const cloud = () => { try { const c = tg && tg.CloudStorage; return c && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9") ? c : null } catch (e) { return null } };
+function saveShipDraft() {
+  if (!S.ship || S.ship.orderId) return;
+  const cart = S.ship.cart || {}, has = Object.keys(cart).length;
+  const d = has ? JSON.stringify({ dealer: { id: S.ship.dealer.id, name: S.ship.dealer.name, city: S.ship.dealer.city || "", account_label: S.ship.dealer.account_label || null, group_id: S.ship.dealer.group_id || null }, cart, note: S.ship.note || "", ts: Date.now() }) : null;
+  try { if (d) localStorage.setItem(DRAFT_KEY, d); else localStorage.removeItem(DRAFT_KEY) } catch (e) {}
+  try { const c = cloud(); if (c) { if (d && d.length < 4000) c.setItem("ship_draft", d); else c.removeItem("ship_draft") } } catch (e) {}
+}
+function clearShipDraft() { try { localStorage.removeItem(DRAFT_KEY) } catch (e) {} try { const c = cloud(); if (c) c.removeItem("ship_draft") } catch (e) {} }
+// облачная копия: если на этом устройстве черновика нет (другой компьютер/телефон) — берём из облака Telegram
+function pullCloudDraft(done) { try { const c = cloud(); if (!c || readDraft()) return done && done(); c.getItem("ship_draft", (err, v) => { try { if (!err && v) { const d = JSON.parse(v); if (d && d.cart && Object.keys(d.cart).length && Date.now() - d.ts < 14 * 864e5) localStorage.setItem(DRAFT_KEY, v) } } catch (e) {} done && done() }) } catch (e) { done && done() } }
+// фото: не загрузилось — ещё раз, затем фото из BILLZ, затем скрыть
+function imgFail(el, id) {
+  const n = +(el.dataset.f || 0); el.dataset.f = n + 1;
+  if (n === 0) { el.src = `img/${id}.jpg?r=${Date.now() % 1e5}`; return }
+  const p = n === 1 && S.catalog && S.catalog.find((x) => x.id == id);
+  if (p && p.image_url) { el.src = "https://wsrv.nl/?url=" + encodeURIComponent(p.image_url) + "&w=300&h=300&fit=contain&bg=white&output=jpg"; return }
+  el.style.visibility = "hidden";
+}
 
 const ICON = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -605,7 +627,7 @@ async function renderOrder() {
   const cats = ["Все", ...new Set(S.catalog.map((p) => p.category))];
   const brands = ["Все", ...new Set(S.catalog.map((p) => p.brand))];
   const html = `
-  ${S.view === "ship" ? `<header class="page-h"><h1 class="h" style="font-size:34px">${S.ship.orderId ? "Отгрузка по заказу" : "Новая отгрузка"}</h1><p><b style="color:var(--dark)">${esc(S.ship.dealer.name)}</b>${S.ship.dealer.account_label ? ` <span class="pill" style="${accStyle(S.ship.dealer.account_label)}">${esc(S.ship.dealer.account_label)}</span>` : ""} · прайс v9</p></header>`
+  ${S.view === "ship" ? `<header class="page-h"><h1 class="h" style="font-size:34px">${S.ship.orderId ? "Отгрузка по заказу" : S.staff === "ops" ? "Новая отгрузка" : "Новый заказ"}</h1><p><b style="color:var(--dark)">${esc(S.ship.dealer.name)}</b>${S.ship.dealer.account_label ? ` <span class="pill" style="${accStyle(S.ship.dealer.account_label)}">${esc(S.ship.dealer.account_label)}</span>` : ""} · прайс v9</p></header>`
     : `<header class="page-h"><h1 class="h">Новый заказ${accTag()}</h1><p>Дилерский прайс · ${S.catalog.length} позиций</p></header>`}
   <div style="padding:8px 16px 0"><label for="q" class="sr">Поиск товара</label><div class="search">${ic("search", "#5B6475")}<input id="q" placeholder="Название, вкус или бренд" value="${esc(S.q)}" autocomplete="off"></div></div>
   <div class="grid2" style="padding:10px 16px 12px;gap:8px">
@@ -649,7 +671,7 @@ function drawList() {
     .sort((a, b) => (inStock(b) ? 1 : 0) - (inStock(a) ? 1 : 0));
   const staffView = S.view === "ship";
   $("#plist").innerHTML = list.length ? list.slice(0, 600).map((p) => { const q = C[p.id] || 0, ok = inStock(p); return `
-    <div class="prod${ok ? "" : " off"}${q ? " inc" : ""}"><span class="no">№${p.id}</span><img class="thumb zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+    <div class="prod${ok ? "" : " off"}${q ? " inc" : ""}"><span class="no">№${p.id}</span><img class="thumb zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="imgFail(this,${p.id})"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
       <span class="br">${esc(p.brand)} · №${p.id}</span><span class="pp${p.regular_price && Number(p.regular_price) > Number(p.price) ? " promo" : ""}">${p.regular_price && Number(p.regular_price) > Number(p.price) ? `<s>${money(p.regular_price)}</s> ` : ""}${money(p.price)} <small>сум</small></span><span class="nm">${esc(ruName(p.name))}</span><span class="sz">${esc(p.size)}</span><span class="pr">${esc(p.size)} · ${p.regular_price && Number(p.regular_price) > Number(p.price) ? `<s>${money(p.regular_price)}</s> <b style="color:#C8102E">${money(p.price)} сум</b> <span class="pill" style="background:#FDE7E6;color:#8C1D18;padding:2px 7px;font-size:11px">Акция</span>` : `${money(p.price)} сум`}</span>${S.cartOpen && q && !(staffView && S.staff !== "owner") ? `<span class="lsum">Сумма: <b>${money(q * p.price)} сум</b></span>` : ""}${staffView && hasStock(p) ? `<span class="stk${q > stockN(p) || !stockN(p) ? " low" : ""}">На складе: ${stockN(p)} шт${q > stockN(p) ? " — не хватает" : ""}</span>` : ok ? "" : `<span class="soldout">Нет в наличии</span>`}</div>
       ${!staffView && !ok ? (q ? `<button class="add" data-rm="${p.id}" aria-label="Убрать из заказа">${ic("x", "#8C1D18")}</button>` : "") : q ? `<div class="step"><button data-dec="${p.id}" aria-label="Меньше">−</button><input data-q="${p.id}" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" value="${q}" aria-label="Количество"><button data-inc="${p.id}" aria-label="Больше">+</button></div>`
           : `<button class="add" data-inc="${p.id}" aria-label="Добавить ${esc(p.name)}">${ic("plus", "#111F32")}</button>`}</div>` }).join("") + (list.length > 600 ? `<p class="sm muted" style="text-align:center">Показаны первые 600 — уточните поиск</p>` : "")
@@ -657,7 +679,7 @@ function drawList() {
   const setQ = (id, v) => {
     const p = S.catalog.find((x) => x.id == id), mx = !staffView && p ? maxQty(p) : 9999;
     if ((v | 0) > mx) alertBox(mx ? `На складе осталось ${mx} шт.` : "Этого товара нет в наличии.");
-    v = Math.max(0, Math.min(mx, v | 0)); if (v) C[id] = v; else delete C[id]; if (C === S.cart) saveCart(); haptic(); drawList() };
+    v = Math.max(0, Math.min(mx, v | 0)); if (v) C[id] = v; else delete C[id]; if (C === S.cart) saveCart(); else if (staffView) saveShipDraft(); haptic(); drawList() };
   document.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { delete C[b.dataset.rm]; if (C === S.cart) saveCart(); haptic(); drawList() });
   document.querySelectorAll("[data-inc]").forEach((b) => b.onclick = () => setQ(b.dataset.inc, (C[b.dataset.inc] || 0) + 1));
   document.querySelectorAll("[data-dec]").forEach((b) => b.onclick = () => setQ(b.dataset.dec, (C[b.dataset.dec] || 0) - 1));
@@ -717,7 +739,10 @@ function drawCart() {
 
 // ================= сотрудники =================
 async function refreshCounts() { try { S.counts = await api("s_counts"); renderNav() } catch (e) {} }
-function startShip(dealer, orderId, cart, orig = null, openCartNow = false) { S.ship = { dealer, orderId, cart: { ...cart }, orig: orderId ? { ...(orig || cart) } : null }; S.q = ""; S.cat = "Все"; S.brand = "Все"; S.cartOpen = openCartNow; go("ship") }
+function startShip(dealer, orderId, cart, orig = null, openCartNow = false) {
+  const dr = !orderId && !Object.keys(cart || {}).length ? readDraft() : null, useDr = dr && dr.dealer.id === dealer.id;
+  if (dr && !useDr && !orderId) { confirmBox(`Есть незаконченный заказ для «${dr.dealer.name}» (${Object.keys(dr.cart).length} поз.). Начать новый для «${dealer.name}»? Черновик «${dr.dealer.name}» удалится.`).then((ok) => { if (ok) { clearShipDraft(); startShip(dealer, null, {}, null, openCartNow) } }); return }
+  S.ship = { dealer, orderId, cart: { ...(useDr ? dr.cart : cart) }, note: useDr ? dr.note : "", orig: orderId ? { ...(orig || cart) } : null }; S.q = ""; S.cat = "Все"; S.brand = "Все"; S.cartOpen = openCartNow; go("ship") }
 // корзина: открыть список собранного / вернуться к товарам
 function openCart(on) { S.cartOpen = on; haptic(); renderOrder(); setBack(); window.scrollTo(0, 0) }
 function drawShipCart() {
@@ -742,10 +767,10 @@ function drawShipCart() {
     ${debt != null ? `<span class="sm" style="color:#3B4352">Долг после отгрузки: ${money(debt + sum)} сум</span>` : ""}
     ${noteBox}<div class="grid2"><button class="btn btn-light" id="addMore">${ic("plus")}Добавить ещё</button><button class="btn btn-navy" id="doShip">${btnTxt}</button></div>${actNow}${chgBox}</section>`;
   if ($("#chgWhy")) $("#chgWhy").oninput = (e) => { S.ship.why = e.target.value };
-  if ($("#ordNote")) $("#ordNote").oninput = (e) => { S.ship.note = e.target.value };
+  if ($("#ordNote")) $("#ordNote").oninput = (e) => { S.ship.note = e.target.value; saveShipDraft() };
   if ($("#actNow")) $("#actNow").onclick = () => submitShip("owner");
   $("#addMore").onclick = () => openCart(false);
-  $("#clr").onclick = async () => { if (!(await confirmBox("Очистить список?"))) return; S.ship.cart = {}; drawList() };
+  $("#clr").onclick = async () => { if (!(await confirmBox("Очистить список?"))) return; S.ship.cart = {}; saveShipDraft(); drawList() };
   $("#doShip").onclick = () => submitShip(mode);
   async function submitShip(mode) {
     const btnTxt = { owner: "Провести акт сразу, без сборки" }[mode] || $("#doShip").textContent;
@@ -766,7 +791,7 @@ function drawShipCart() {
         : r.balance === undefined ? { title: `Акт №${r.act_no} проведён`, text: `${esc(who)} · точно по подтверждённому заказу. Дилер получил акт в Telegram.`, linkText: "Готово" }
         : { title: `Акт №${r.act_no} проведён`, text: `${esc(who)} · ${money(r.total)} сум<br>Долг дилера теперь: <b>${money(r.balance)} сум</b>. Дилер получил акт в Telegram.`, linkText: "Готово" };
       S.doneMsg.link = S.dealerId && S.data ? "home" : (S.staff === "ops" ? "s_orders" : "s_dealers");
-      S.ship = null; if (S.dealerId && S.data) await reload();
+      if (!S.ship.orderId) clearShipDraft(); S.ship = null; if (S.dealerId && S.data) await reload();
       refreshCounts(); go("done");
     } catch (e) { b.disabled = false; b.textContent = btnTxt; alertBox(e.code === "pick" ? "Сначала отметьте все позиции в списке сборки." : e.code === "comment" ? "Напишите, почему изменили состав заказа." : e.code === "not_approved" ? "Заказ ещё не подтверждён руководителем." : e.status === 409 ? "Этот заказ уже обработан." : "Не удалось провести. Попробуйте ещё раз.") }
   }
@@ -783,7 +808,7 @@ function drawShipCart() {
       S.doneMsg = r.approved
         ? { title: "Заказ у Диёра", text: `${esc(who)} · ${ids.length} поз. на ${money(r.total)} сум<br>Диёр получил заказ на сборку. Акт оформится после сборки.`, linkText: "К заказам", link: "s_orders" }
         : { title: "Отправлено на подтверждение", text: `${esc(who)} · ${ids.length} поз. на ${money(r.total)} сум<br>Заказ ждёт подтверждения Сардора или Кямрана. Статус — в «Мои заказы».`, linkText: "Мои заказы", link: "s_orders" };
-      S.ship = null; delete CACHE.s_orders; go("done");
+      clearShipDraft(); S.ship = null; delete CACHE.s_orders; go("done");
     } catch (e) {
       b.disabled = false; b.textContent = t0;
       if (e.code === "stock") return alertBox("Не хватает на складе:\n" + (e.data.short || []).map((x) => { const p = S.catalog.find((q) => q.id == x.id); return `${p ? p.name + " · " + p.size : "№" + x.id}: есть ${x.stock} шт` }).join("\n"));
@@ -1078,6 +1103,7 @@ function drawShipSel(r) {
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">${S.staff === "ops" ? "Новая отгрузка" : "Новый заказ"}</h1><p>${S.staff === "ops" ? "Выберите дилера" : "Для кого заказ — выберите клиента"}${r.dealers.some((d) => d.account_label) ? " и счёт" : ""}</p></header>
   <main class="wrap" style="padding-top:8px">
+    ${(() => { const d = readDraft(); if (!d) return ""; const n = Object.keys(d.cart).length, u = Object.values(d.cart).reduce((a, b) => a + b, 0); return `<section class="card" style="display:flex;flex-direction:column;gap:10px;border:2px solid var(--navy)"><div><div style="font-weight:700">📝 Незаконченный заказ</div><div class="sm muted">${esc(d.dealer.name)}${d.dealer.account_label ? " · " + esc(d.dealer.account_label) : ""} · ${n} поз., ${u} шт · ${timeTxt(new Date(d.ts).toISOString())}</div></div><div class="grid2"><button class="btn btn-navy" id="drGo" style="height:46px">Продолжить</button><button class="btn btn-light" id="drDel" style="height:46px">Удалить</button></div></section>` })()}
     ${S.staff !== "ops" ? `<button class="btn btn-navy" id="newCl" style="height:50px">${ic("plus")}Новый клиент</button>` : ""}
     ${(() => { const gm = new Map(); r.dealers.forEach((d) => { const k = d.group_id || d.id; if (!gm.has(k)) gm.set(k, []); gm.get(k).push(d) }); return [...gm.values()] })().map((g) => g.length === 1
       ? `<button class="act" data-sd="${g[0].id}"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px"><span style="font-size:15px;font-weight:600">${esc(g[0].name)}</span><span class="sm muted">${esc(g[0].city || "")}</span></div>${ic("chev", "#8992A3", 16)}</button>`
@@ -1086,6 +1112,8 @@ function drawShipSel(r) {
   </main>`;
   document.querySelectorAll("[data-sd]").forEach((b) => b.onclick = () => { const d = r.dealers.find((x) => x.id === b.dataset.sd); startShip(d, null, {}) });
   if ($("#newCl")) $("#newCl").onclick = () => newClientSheet();
+  if ($("#drGo")) $("#drGo").onclick = () => { const d = readDraft(); if (d) startShip(d.dealer, null, {}) };
+  if ($("#drDel")) $("#drDel").onclick = async () => { if (await confirmBox("Удалить незаконченный заказ? Набранные товары пропадут.")) { clearShipDraft(); drawShipSel(r) } };
 }
 // ---- новый клиент без Telegram: название и город; договор, юрлицо и доступ в бот — позже, история заказов останется на этой карточке
 function newClientSheet() {
@@ -1278,6 +1306,7 @@ async function boot() {
   try {
     const r = await api("init");
     S.role = r.role;
+    if (["admin", "ops", "sales"].includes(r.role)) pullCloudDraft(() => { if (S.view === "s_shipsel") renderStaff() });
     if (r.role === "admin") { S.staff = "owner"; S.adminDealers = r.dealers; S.dealersFresh = true; CACHE.s_dealers = { data: r.dealers, json: JSON.stringify(r.dealers) }; S.view = "s_dealers"; render(); return }
     if (r.role === "ops") { S.staff = "ops"; S.view = "s_orders"; render(); return }
     if (r.role === "sales") { S.staff = "sales"; S.view = "s_shipsel"; render(); return }
