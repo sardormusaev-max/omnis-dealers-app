@@ -234,7 +234,9 @@ const agoTxt = (d) => { const n = daysAgo(d); if (n <= 0) return "сегодня
 const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const n1 = n % 10; if (n > 10 && n < 20) return c; if (n1 > 1 && n1 < 5) return b; if (n1 === 1) return a; return c };
 const MON = ["ЯНВ","ФЕВ","МАР","АПР","МАЙ","ИЮН","ИЮЛ","АВГ","СЕН","ОКТ","НОЯ","ДЕК"];
 const haptic = (t = "light") => { try { tg.HapticFeedback.impactOccurred(t) } catch (e) {} };
-const saveCart = () => { try { localStorage.setItem("omnis_cart", JSON.stringify(S.cart)) } catch (e) {} };
+const saveCart = () => { const v = JSON.stringify(S.cart); try { localStorage.setItem("omnis_cart", v) } catch (e) {} try { const c = cloud(); if (c) { if (v.length > 2 && v.length < 4000) c.setItem("cart", v); else c.removeItem("cart") } } catch (e) {} };
+// корзина дилера на другом устройстве / после очистки: берём копию из облака Telegram
+function pullCloudCart(done) { try { const c = cloud(); if (!c || Object.keys(S.cart || {}).length) return done && done(); c.getItem("cart", (err, v) => { try { if (!err && v) { const o = JSON.parse(v); if (o && typeof o === "object" && Object.keys(o).length) { S.cart = o; localStorage.setItem("omnis_cart", v) } } } catch (e) {} done && done() }) } catch (e) { done && done() } }
 // черновик заказа/отгрузки сотрудника (24.12.2026): не пропадает при выходе из каталога и закрытии приложения; копия — в облаке Telegram
 const DRAFT_KEY = "omnis_ship_draft";
 const readDraft = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); return d && d.dealer && d.cart && Object.keys(d.cart).length && Date.now() - d.ts < 14 * 864e5 ? d : null } catch (e) { return null } };
@@ -412,6 +414,14 @@ function renderHome() {
       <button class="btn btn-dark" id="bPay">${ic("card", "#fff")}Я оплатил</button>
       <button class="btn btn-light" id="bOrder">${ic("plus")}Новый заказ</button></div>`}
     ${pend.length ? `<div class="card" style="background:var(--waitbg);color:var(--wait);font-size:14px;font-weight:600;padding:12px 16px">На проверке: ${money(pend.reduce((a, p) => a + Number(p.amount), 0))} сум — уменьшит долг после подтверждения</div>` : ""}
+    ${(d.orders || []).length ? `<section class="card" aria-label="Заказы в работе" style="display:flex;flex-direction:column;gap:10px">
+      <h2 class="h" style="font-size:24px">Заказы в работе</h2>
+      ${d.orders.map((o) => { const st = { new: ["#FFF4E0", "#8A5300", "🕓 Ждёт подтверждения OMNIS"], approved: ["#E3F1E8", "#1F6B44", o.picked ? `📦 На сборке · собрано ${Math.min(o.picked, o.pos)} из ${o.pos}` : "📦 Подтверждён — на сборке"], change_requested: ["#FFF4E0", "#8A5300", "✏️ Состав согласовывается"] }[o.status] || ["var(--light)", "var(--dark)", o.status]; return `<div style="display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline"><span style="font-weight:600">Заказ от ${timeTxt(o.created_at)}</span><span class="num" style="font-size:20px;white-space:nowrap">${money(o.total)}</span></div>
+        <div class="sm muted">${o.pos} поз. · ${o.units} шт · по прайсу</div>
+        <div class="sm" style="background:${st[0]};color:${st[1]};border-radius:10px;padding:8px 10px">${st[2]}</div></div>` }).join("")}
+      <div class="sm muted">Акт и долг появятся, когда заказ отгрузят.</div>
+    </section>` : ""}
     <div class="grid2">
       <div class="stat"><div class="t">Отгружено всего</div><div class="num v">${money(s.shipped)}</div></div>
       <div class="stat"><div class="t">Оплачено всего</div><div class="num v">${money(s.paid)}</div></div>
@@ -670,12 +680,15 @@ function drawList() {
     toks.every((t) => `${p.name} ${p.size} ${p.brand} ${p.id}`.toLowerCase().replace(/ё/g, "е").includes(t)))
     .sort((a, b) => (inStock(b) ? 1 : 0) - (inStock(a) ? 1 : 0));
   const staffView = S.view === "ship";
+  // фото не перезагружаются при «+/−»: уже загруженные картинки переносим в новый список как есть
+  const keep = new Map(); document.querySelectorAll("#plist img.thumb[data-zoom]").forEach((im) => { if (im.complete && im.naturalWidth) keep.set(im.dataset.zoom, im) });
   $("#plist").innerHTML = list.length ? list.slice(0, 600).map((p) => { const q = C[p.id] || 0, ok = inStock(p); return `
     <div class="prod${ok ? "" : " off"}${q ? " inc" : ""}"><span class="no">№${p.id}</span><img class="thumb zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="imgFail(this,${p.id})"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
       <span class="br">${esc(p.brand)} · №${p.id}</span><span class="pp${p.regular_price && Number(p.regular_price) > Number(p.price) ? " promo" : ""}">${p.regular_price && Number(p.regular_price) > Number(p.price) ? `<s>${money(p.regular_price)}</s> ` : ""}${money(p.price)} <small>сум</small></span><span class="nm">${esc(ruName(p.name))}</span><span class="sz">${esc(p.size)}</span><span class="pr">${esc(p.size)} · ${p.regular_price && Number(p.regular_price) > Number(p.price) ? `<s>${money(p.regular_price)}</s> <b style="color:#C8102E">${money(p.price)} сум</b> <span class="pill" style="background:#FDE7E6;color:#8C1D18;padding:2px 7px;font-size:11px">Акция</span>` : `${money(p.price)} сум`}</span>${S.cartOpen && q && !(staffView && S.staff !== "owner") ? `<span class="lsum">Сумма: <b>${money(q * p.price)} сум</b></span>` : ""}${staffView && hasStock(p) ? `<span class="stk${q > stockN(p) || !stockN(p) ? " low" : ""}">На складе: ${stockN(p)} шт${q > stockN(p) ? " — не хватает" : ""}</span>` : ok ? "" : `<span class="soldout">Нет в наличии</span>`}</div>
       ${!staffView && !ok ? (q ? `<button class="add" data-rm="${p.id}" aria-label="Убрать из заказа">${ic("x", "#8C1D18")}</button>` : "") : q ? `<div class="step"><button data-dec="${p.id}" aria-label="Меньше">−</button><input data-q="${p.id}" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" value="${q}" aria-label="Количество"><button data-inc="${p.id}" aria-label="Больше">+</button></div>`
           : `<button class="add" data-inc="${p.id}" aria-label="Добавить ${esc(p.name)}">${ic("plus", "#111F32")}</button>`}</div>` }).join("") + (list.length > 600 ? `<p class="sm muted" style="text-align:center">Показаны первые 600 — уточните поиск</p>` : "")
     : `<div class="card muted">Ничего не найдено</div>`;
+  if (keep.size) document.querySelectorAll("#plist img.thumb[data-zoom]").forEach((im) => { const o = keep.get(im.dataset.zoom); if (o && o !== im) { o.className = im.className; im.replaceWith(o) } });
   const setQ = (id, v) => {
     const p = S.catalog.find((x) => x.id == id), mx = !staffView && p ? maxQty(p) : 9999;
     if ((v | 0) > mx) alertBox(mx ? `На складе осталось ${mx} шт.` : "Этого товара нет в наличии.");
@@ -1008,7 +1021,11 @@ async function editOrderSheet(o, pm) {
   const P = (id) => pm.get(id) || cat.get(id) || { id, name: "№" + id, size: "", price: 0, stock: null };
   const orig = new Map(); (o.items || []).forEach((i) => orig.set(i.product_id, (orig.get(i.product_id) || 0) + Number(i.qty)));
   const rows = [...orig.keys()], q = Object.fromEntries(rows.map((id) => [id, orig.get(id)]));
-  const add = []; let search = "", note = "";
+  let add = [], search = "", note = "";
+  // черновик правки (не пропадает, если окно закрыли без сохранения)
+  const EK = "omnis_edit_" + o.id, sig = JSON.stringify(o.items || []);
+  try { const dr = JSON.parse(localStorage.getItem(EK) || "null"); if (dr && dr.sig === sig) { Object.assign(q, dr.q || {}); add = dr.add || []; note = dr.note || "" } } catch (e) {}
+  const keepDraft = () => { try { localStorage.setItem(EK, JSON.stringify({ sig, q, add, note, ts: Date.now() })) } catch (e) {} };
   const lim = (id) => { const p = P(id); return Math.max(orig.get(id) || 0, hasStock(p) ? stockN(p) : 9999) };
   const total = () => rows.reduce((s, id) => s + q[id] * Number(P(id).price || 0), 0) + add.reduce((s, a) => s + a.qty * Number(P(a.id).price || 0), 0);
   const changed = () => add.length > 0 || rows.some((id) => q[id] !== orig.get(id));
@@ -1018,6 +1035,7 @@ async function editOrderSheet(o, pm) {
   const was = (id) => q[id] !== orig.get(id) ? ` · <b style="color:var(--wait)">было ${orig.get(id)}</b>` : "";
   const bg = document.createElement("div"); bg.className = "sheet-bg";
   const draw = () => {
+    if (changed() || note) keepDraft(); else { try { localStorage.removeItem(EK) } catch (e) {} }
     const have = new Set([...rows, ...add.map((a) => a.id)]), t = search.trim().toLowerCase();
     const found = t.length >= 2 ? S.catalog.filter((p) => !have.has(p.id) && inStock(p) && `${p.brand} ${ruName(p.name)} ${p.name} ${p.size}`.toLowerCase().includes(t)).slice(0, 8) : [];
     bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Изменить состав заказа" style="display:flex;flex-direction:column;gap:12px;max-height:90vh">
@@ -1033,7 +1051,7 @@ async function editOrderSheet(o, pm) {
       <div class="field"><label for="enote">Комментарий дилеру <span class="muted" style="font-weight:400">— необязательно</span></label><textarea class="inp" id="enote" rows="2" placeholder="Например: батончиков сейчас 120 шт">${esc(note)}</textarea></div>
       <button class="btn btn-navy" id="esave" ${left() && changed() ? "" : "disabled"}>Сохранить изменения</button><button class="btn btn-light" id="eno">Отмена</button></div>`;
     const si = bg.querySelector("#esrch"); si.oninput = () => { search = si.value; const pos = si.selectionStart; draw(); const n = bg.querySelector("#esrch"); n.focus(); n.setSelectionRange(pos, pos) };
-    bg.querySelector("#enote").oninput = (e) => { note = e.target.value };
+    bg.querySelector("#enote").oninput = (e) => { note = e.target.value; keepDraft() };
     bg.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { const k = +b.dataset.m; if (q[k] > 1) { q[k]--; haptic(); draw() } });
     bg.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { const k = +b.dataset.p; if (q[k] < lim(k)) { q[k]++; haptic(); draw() } else alertBox(`На складе ${stockN(P(k))} шт.`) });
     bg.querySelectorAll("[data-x]").forEach((b) => b.onclick = () => { q[+b.dataset.x] = 0; haptic(); draw() });
@@ -1047,7 +1065,7 @@ async function editOrderSheet(o, pm) {
       if (!(await confirmBox(`Сохранить новый состав заказа ${o.dealers?.name || ""}? По прайсу ${money(total())} сум. Дилер получит список изменений, заказ останется на подтверждении.`))) return;
       const b = bg.querySelector("#esave"); b.disabled = true; b.textContent = "Сохраняю…";
       const items = [...rows.filter((id) => q[id] > 0).map((id) => ({ product_id: id, qty: q[id] })), ...add.map((a) => ({ product_id: a.id, qty: a.qty }))];
-      try { await api("s_order_edit", { orderId: o.id, items, note: note.trim() }); bg.remove(); haptic("medium"); renderOrders() }
+      try { await api("s_order_edit", { orderId: o.id, items, note: note.trim() }); try { localStorage.removeItem(EK) } catch (e) {} bg.remove(); haptic("medium"); renderOrders() }
       catch (e) {
         b.disabled = false; b.textContent = "Сохранить изменения";
         if (e.code === "stock") return alertBox("Не хватает на складе:\n" + (e.data.short || []).map((x) => `${ruName(P(x.id).name)}: есть ${x.stock} шт`).join("\n"));
@@ -1311,7 +1329,7 @@ async function boot() {
     if (r.role === "ops") { S.staff = "ops"; S.view = "s_orders"; render(); return }
     if (r.role === "sales") { S.staff = "sales"; S.view = "s_shipsel"; render(); return }
     if (r.role !== "dealer") { $("#app").innerHTML = `<div class="center"><h1 class="h" style="font-size:30px">Нет доступа</h1><p class="muted" style="margin:0">Чтобы подключиться, попросите у менеджера OMNIS ссылку-приглашение и откройте её в Telegram.</p></div>`; return }
-    S.data = r; S.dealerId = r.dealer.id; render();
+    S.data = r; S.dealerId = r.dealer.id; render(); pullCloudCart();
   } catch (e) { $("#app").innerHTML = errBox(e.status === 401 ? "Сессия устарела. Закройте и снова откройте приложение." : "Не удалось загрузить данные.") }
 }
 boot();
