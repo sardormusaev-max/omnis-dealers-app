@@ -45,6 +45,8 @@ button{cursor:pointer}
 .pk{display:flex;gap:12px;align-items:flex-start;width:100%;padding:12px 2px;border:none;border-top:1px solid var(--light);background:none;text-align:left;font:inherit;color:inherit}
 .pk .ck{flex:0 0 28px;height:28px;border-radius:50%;border:2px solid var(--gb);display:flex;align-items:center;justify-content:center;margin-top:1px}
 .pk.ok .ck{background:var(--ok);border-color:var(--ok)}.pk.part .ck{background:var(--wait);border-color:var(--wait);color:#fff;font-size:12px;font-weight:700}
+.ae{padding:10px 0;border-top:1px solid var(--light);display:flex;flex-direction:column;gap:8px}.ae .rw{display:flex;gap:10px;align-items:center}.ae .was{font-size:12px;font-weight:600;color:var(--wait)}.ae.off .rw:first-child{opacity:.5}.ae.off .n{text-decoration:line-through}.ae .n{font-size:14px;font-weight:600;line-height:1.3}.ae .pin{display:flex;align-items:center;gap:6px;height:44px;border:1px solid var(--gb);border-radius:14px;padding:0 10px;flex:1;min-width:0}.ae .pin input{border:none;outline:none;width:100%;min-width:0;font-weight:700;text-align:right;background:none}.ae .pin.ch{border-color:var(--wait);background:var(--waitbg)}.aebar{position:sticky;top:var(--tgtop);box-shadow:0 calc(-1 * var(--tgtop)) 0 0 var(--light);z-index:3;background:var(--light);padding:8px 16px 10px;display:flex;flex-direction:column;gap:8px}
+@media (min-width:900px){.aebar{padding:8px 40px 10px;max-width:1240px;background:#E9EBEF}.aebar>div:first-child{justify-content:flex-start!important;gap:14px}.ae{flex-direction:row;align-items:center}.ae>.rw:first-child{flex:1;min-width:0}.ae>.rw:last-child{width:420px;flex-shrink:0}}
 .pkh{display:flex;justify-content:space-between;align-items:baseline;padding:16px 2px 8px;font-weight:700;font-size:15px;letter-spacing:.04em}.pkh span{font-size:13px;font-weight:600;letter-spacing:0;color:var(--muted)}.pkh.all span{color:var(--ok)}.brt{font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--navy)}.pk .thumb{width:64px;height:64px}.pk .ps{font-size:14px;font-weight:600}.pk{align-items:center}
 .pk.ok .pn{color:var(--muted);text-decoration:line-through}.pk .pq{font-weight:700;white-space:nowrap}
 .pkbar{height:8px;border-radius:4px;background:var(--light);overflow:hidden}.pkbar>i{display:block;height:100%;background:var(--ok);transition:width .2s}
@@ -326,6 +328,7 @@ function render() {
   if (v === "done") { renderDone(); renderNav(); setBack(); return }
   if (v === "apay") { renderAPay(); renderNav(); setBack(); return }
   if (v === "pick") { renderPick(); renderNav(); setBack(); return }
+  if (v === "actedit") { renderActEdit(); renderNav(); setBack(); window.scrollTo(0, 0); return }
   if (v.startsWith("s_")) { renderStaff(); renderNav(); setBack(); window.scrollTo(0, 0); return }
   if (v === "home") renderHome();
   else if (v === "acts") renderActs();
@@ -341,11 +344,12 @@ function render() {
 function go(v, extra = {}) { Object.assign(S, extra); S.view = v; haptic(); render(); }
 function setBack() {
   if (!tg) return;
-  const sub = ["act", "pay", "done", "apay", "ship", "s_acc", "pick"].includes(S.view) || (S.staff && S.dealerId && S.view === "home") || (S.view === "order" && S.cartOpen);
+  const sub = ["act", "actedit", "pay", "done", "apay", "ship", "s_acc", "pick"].includes(S.view) || (S.staff && S.dealerId && S.view === "home") || (S.view === "order" && S.cartOpen);
   if (sub) tg.BackButton.show(); else tg.BackButton.hide();
 }
 function onBack() {
   if (closeZoom()) return;
+  if (S.view === "actedit") { const m = document.querySelector(".sheet-bg"); if (m) return m.remove(); return go("act") }
   if ((S.view === "order" || S.view === "ship") && S.cartOpen) return openCart(false);
   if (S.view === "act") return go("acts");
   if (S.view === "pick") return go("s_orders");
@@ -527,9 +531,14 @@ async function renderAct() {
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:2px solid var(--dark)"><span style="font-weight:600">Итого</span><span class="num" style="font-size:26px">${money(s.total)} сум</span></div>
       </section>
       ${S.staff === "owner" && s.kind === "act" && "billz_order_no" in s ? `<section class="card" id="bzc" style="display:flex;flex-direction:column;gap:10px">${billzBlock(s)}</section>` : ""}
+      ${r.can_edit ? (s.billz_order_no || s.billz_order_id || s.billz_sale_started_at
+        ? `<p class="sm muted" style="margin:0 4px;line-height:1.5">Изменить акт нельзя: ${s.billz_order_no ? "он проведён в BILLZ. Сначала сделайте возврат чека" : "продажа в BILLZ начата, но не завершена. Сначала разберитесь с черновиком чека"}, иначе склад и долг разойдутся.</p>`
+        : `<button class="btn btn-light" id="aeOpen">✏️ Изменить акт</button>`) : ""}
+      ${s.revised_at ? `<p class="sm muted" style="margin:0 4px">Исправленная редакция от ${timeTxt(s.revised_at)}</p>` : ""}
       <div class="grid2"><button class="btn btn-light" id="pdf">${ic("box")}Акт в PDF</button>${readonly() ? "" : `<button class="btn btn-dark" id="rep">Повторить заказ</button>`}</div>
     </main>`;
     bindBillz(s);
+    if ($("#aeOpen")) $("#aeOpen").onclick = () => go("actedit", { ae: { s, items, debtAfter: r.debtAfter } });
     $("#bk").onclick = () => go("acts");
     $("#pdf").onclick = async () => {
       const b = $("#pdf"); b.disabled = true; b.textContent = "Готовим PDF…";
@@ -538,6 +547,130 @@ async function renderAct() {
     };
     if (!readonly()) $("#rep").onclick = () => { items.forEach((i) => { if (i.product_id) S.cart[i.product_id] = i.qty }); saveCart(); go("order") };
   } catch (e) { $("#app").innerHTML = errBox("Не удалось открыть акт.") }
+}
+
+// ===== «Изменить акт» (кнопку видит только тот, кому разрешил сервер): состав, количество, цена; номер и дата прежние =====
+async function renderActEdit() {
+  const A = S.ae; if (!A) return go("act");
+  if (!S.catalog) { $("#app").innerHTML = `<div class="center"><div class="spin"></div></div>`; try { S.catalog = (await api("catalog")).products } catch (e) { alertBox("Не удалось загрузить каталог."); return go("act") } if (S.view !== "actedit") return }
+  await loadBrands(); if (S.view !== "actedit") return;
+  const s = A.s, orig = new Map(A.items.map((i) => [i.product_id, { ...i, price: Number(i.price) }])), cat = new Map(S.catalog.map((p) => [p.id, p]));
+  const inf = (id) => orig.get(id) || cat.get(id) || { name: "№" + id, size: "" };
+  // черновик правки хранится на устройстве и в облаке Telegram: выход из приложения его не удаляет
+  const EK = "omnis_actedit_" + s.id, CK = "ae_" + String(s.id).replace(/-/g, ""), sig = (s.revision || 0) + ":" + s.total;
+  if (!A.d) {
+    const fresh = () => ({ sig, q: Object.fromEntries(A.items.map((i) => [i.product_id, i.qty])), p: Object.fromEntries(A.items.map((i) => [i.product_id, Number(i.price)])), add: [], why: "", ts: 0 });
+    // в облако пишем только изменения: предел Telegram — 4096 символов на запись
+    const read = (t) => { try { const x = JSON.parse(t); if (!x || x.sig !== sig) return null; const f = fresh(); return { ...f, ...x, q: { ...f.q, ...x.q }, p: { ...f.p, ...x.p }, add: (x.add || []).filter((id) => cat.has(id)) } } catch (e) { return null } };
+    let loc = null; try { loc = read(localStorage.getItem(EK)) } catch (e) {}
+    const c = cloud(), cl = c ? await new Promise((ok) => { const t = setTimeout(() => ok(null), 2500); try { c.getItem(CK, (e, v) => { clearTimeout(t); ok(e || !v ? null : read(v)) }) } catch (e) { clearTimeout(t); ok(null) } }) : null;
+    if (S.view !== "actedit") return;
+    A.d = [loc, cl].filter(Boolean).sort((a, b) => b.ts - a.ts)[0] || fresh(); A.restored = A.d.ts > 0;
+  }
+  const D = A.d; A.f = A.f || "";
+  const ids = () => [...orig.keys(), ...D.add];
+  const isCh = (id) => { const o = orig.get(id); return !o || D.q[id] !== o.qty || D.p[id] !== o.price };
+  const changed = () => ids().filter(isCh);
+  const total = () => ids().reduce((a, id) => a + D.q[id] * D.p[id], 0);
+  const bad = () => ids().filter((id) => D.q[id] > 0 && !(D.p[id] > 0));
+  const drop = () => { try { localStorage.removeItem(EK) } catch (e) {} const c = cloud(); if (c) try { c.removeItem(CK) } catch (e) {} };
+  const keepDraft = () => {
+    if (!changed().length && !D.why) return drop();
+    D.ts = Date.now();
+    const ch = changed(), t = JSON.stringify({ sig, q: Object.fromEntries(ch.map((id) => [id, D.q[id]])), p: Object.fromEntries(ch.map((id) => [id, D.p[id]])), add: D.add, why: D.why, ts: D.ts });
+    try { localStorage.setItem(EK, t) } catch (e) {}
+    clearTimeout(A.t); A.t = setTimeout(() => { const c = cloud(); if (c && t.length < 4000) try { c.setItem(CK, t) } catch (e) {} }, 700);
+  };
+  const row = (id) => {
+    const x = inf(id), o = orig.get(id), q = D.q[id], pr = D.p[id], off = q === 0, w = [];
+    if (o && !off && q !== o.qty) w.push(`было ${o.qty} шт`); if (o && !off && pr !== o.price) w.push(`цена была ${money(o.price)}`); if (off) w.push(`убрано, было ${o ? o.qty : 0} шт`); if (!o) w.push("добавлено");
+    const st = cat.get(id), low = st && hasStock(st) && q > stockN(st) && (!o || q > o.qty);
+    return `<div class="ae ${off ? "off" : ""}" data-row="${id}"><div class="rw"><img class="thumb sm zoomable" src="img/${id}.jpg" alt="Фото: ${esc([brandOf(id), ruName(x.name)].filter(Boolean).join(" · "))}" loading="lazy" data-zoom="${id}" onerror="imgFail(this,${id})"><div style="min-width:0;flex:1">${brandTag(id)}<div class="n">${esc(ruName(x.name))}</div><div class="sm muted">${esc(x.size || "")}</div>${w.length ? `<div class="was">${w.join(" · ")}</div>` : ""}${low ? `<div class="was" style="color:var(--bad)">на складе ${stockN(st)} шт</div>` : ""}</div><span class="num" style="font-size:20px;white-space:nowrap">${money(q * pr)}</span></div>
+      <div class="rw">${off ? `<button class="btn btn-light" data-back="${id}" style="height:44px;flex:1">Вернуть в акт</button>` : `<div class="step"><button data-m="${id}" aria-label="Меньше">−</button><input data-q="${id}" value="${q}" inputmode="numeric" aria-label="Количество, шт"><button data-p="${id}" aria-label="Больше">+</button></div><label class="pin ${o && pr !== o.price ? "ch" : ""}"><span class="sm muted">Цена</span><input data-c="${id}" value="${pr ? money(pr) : ""}" inputmode="numeric" aria-label="Цена за штуку, сум"></label><button class="add" data-x="${id}" aria-label="Убрать из акта">✕</button>`}</div></div>`;
+  };
+  const hit = (id, t) => { const x = inf(id); return `${brandOf(id)} ${ruName(x.name)} ${x.name} ${x.size} ${id}`.toLowerCase().includes(t) };
+  const list = () => {
+    const t = A.f.trim().toLowerCase(), have = new Set(ids());
+    const a = ids().filter((id) => (!A.only || isCh(id)) && (!t || hit(id, t)));
+    const f = t.length >= 2 ? S.catalog.filter((p) => !have.has(p.id) && hit(p.id, t)).slice(0, 8) : [];
+    $("#aeList").innerHTML = (a.map(row).join("") || `<div class="muted" style="padding:12px 0">${A.only ? "Изменений пока нет." : "В акте такого товара нет."}</div>`)
+      + (f.length ? `<div class="pkh"><b>Добавить в акт</b></div>` + f.map((p) => `<button class="btn btn-light" data-add="${p.id}" style="text-align:left;justify-content:flex-start;height:auto;min-height:48px;padding:10px 12px;font-size:14px;margin-bottom:6px;width:100%"><span>+ <b>${esc(p.brand || "")}</b> · ${esc(ruName(p.name))} · ${esc(p.size)} <span class="muted">· ${money(p.price)}${hasStock(p) ? ` · на складе ${stockN(p)}` : ""}</span></span></button>`).join("") : "");
+    bar();
+  };
+  const bar = () => {
+    const n = changed().length, T = total();
+    $("#aeSum").innerHTML = `<span class="num" style="font-size:30px">${money(T)}</span>${T !== Number(s.total) ? `<s class="muted num" style="font-size:18px;margin-left:8px">${money(s.total)}</s>` : ""}`;
+    $("#aeCh").textContent = "Изменённые · " + n; $("#aeCh").classList.toggle("on", !!A.only); $("#aeAll").classList.toggle("on", !A.only); $("#aeAll").textContent = "Все · " + ids().length;
+    $("#aeGo").disabled = !n; $("#aeGo").textContent = n ? `Проверить изменения · ${n}` : "Изменений нет";
+  };
+  const upd = (id) => { keepDraft(); const el = document.querySelector(`[data-row="${id}"]`); if (el) { const im = el.querySelector("img"); el.outerHTML = row(id); const ne = document.querySelector(`[data-row="${id}"]`), ni = ne.querySelector("img"); if (im && im.complete && im.naturalWidth) ni.replaceWith(im) } bar() };
+  $("#app").innerHTML = `
+  <div class="back"><button id="bk" aria-label="Назад к акту">${ic("back", "#111F32", 22)}</button><h1 class="h" style="font-size:28px;white-space:nowrap">Правка акта №${s.act_no}</h1><span class="sm muted" style="margin-left:4px;padding-top:4px">${dmy(s.act_date)}</span></div>
+  <div class="aebar"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">Сумма акта</span><span id="aeSum"></span></div>
+    <label class="search"><input id="aeF" placeholder="Найти в акте или добавить товар" value="${esc(A.f)}" autocomplete="off"></label>
+    <div style="display:flex;gap:8px"><button class="chip" id="aeAll"></button><button class="chip" id="aeCh"></button></div></div>
+  <main class="wrap" style="padding-top:8px;padding-bottom:90px">${A.restored ? `<div class="sm" style="background:var(--waitbg);color:var(--wait);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;gap:8px;align-items:center"><span>Незаконченная правка восстановлена.</span><button class="chip" id="aeRst">Сбросить</button></div>` : ""}
+    <section class="card" style="padding-top:4px" id="aeList"></section></main>
+  <div class="cbar"><button class="btn btn-navy" id="aeGo" style="width:100%"></button></div>`;
+  list();
+  $("#bk").onclick = () => go("act");
+  if ($("#aeRst")) $("#aeRst").onclick = async () => { if (!(await confirmBox("Сбросить все правки и вернуть акт как был?"))) return; drop(); delete A.d; A.restored = false; A.f = ""; A.only = false; go("actedit") };
+  $("#aeF").oninput = (e) => { A.f = e.target.value; list() };
+  $("#aeAll").onclick = () => { A.only = false; list() }; $("#aeCh").onclick = () => { A.only = true; list() };
+  $("#aeGo").onclick = () => review();
+  $("#aeList").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return; const g = b.dataset;
+    if (g.m) { const id = +g.m; if (D.q[id] > 1) D.q[id]--; else return; haptic(); upd(id) }
+    else if (g.p) { const id = +g.p; if (D.q[id] < 9999) D.q[id]++; haptic(); upd(id) }
+    else if (g.x) { const id = +g.x; haptic(); if (orig.has(id)) { D.q[id] = 0; upd(id) } else { D.add = D.add.filter((x) => x !== id); delete D.q[id]; delete D.p[id]; keepDraft(); list() } }
+    else if (g.back) { const id = +g.back; D.q[id] = orig.get(id).qty; haptic(); upd(id) }
+    else if (g.add) { const id = +g.add; D.add.push(id); D.q[id] = 1; D.p[id] = Number(cat.get(id).price); A.f = ""; $("#aeF").value = ""; A.only = true; haptic(); keepDraft(); list() }
+  };
+  $("#aeList").oninput = (e) => { const i = e.target; if (i.dataset.c) { const v = Number(i.value.replace(/\D/g, "")) || 0; i.value = v ? money(v) : "" } };
+  $("#aeList").onchange = (e) => {
+    const i = e.target;
+    if (i.dataset.q) { const id = +i.dataset.q, v = Math.min(9999, Number(i.value.replace(/\D/g, "")) || 0); if (v > 0) D.q[id] = v; upd(id) }
+    if (i.dataset.c) { const id = +i.dataset.c, v = Number(i.value.replace(/\D/g, "")) || 0; if (v > 0) D.p[id] = v; upd(id) }
+  };
+  function review() {
+    if (bad().length) return alertBox("Укажите цену у всех товаров.");
+    if (!ids().some((id) => D.q[id] > 0)) return alertBox("Нельзя убрать все позиции.");
+    const T = total(), was = Number(s.total), db = A.debtAfter != null ? Number(S.data && S.data.summary ? S.data.summary.balance : A.debtAfter) : null;
+    const bg = document.createElement("div"); bg.className = "sheet-bg";
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Проверка изменений" style="display:flex;flex-direction:column;gap:12px;max-height:90vh">
+      <h2 class="h" style="font-size:24px;margin:0">Было → стало</h2>
+      <div>${changed().map((id) => { const x = inf(id), o = orig.get(id), l = [];
+        if (!o) l.push(`добавлено <b>${D.q[id]} шт</b> × ${money(D.p[id])}`); else if (!D.q[id]) l.push(`<b style="color:var(--bad)">убрано</b>, было ${o.qty} шт`);
+        else { if (o.qty !== D.q[id]) l.push(`${o.qty} → <b>${D.q[id]} шт</b>`); if (o.price !== D.p[id]) l.push(`цена ${money(o.price)} → <b>${money(D.p[id])}</b>`) }
+        const df = D.q[id] * D.p[id] - (o ? o.qty * o.price : 0);
+        return `<div class="item" style="padding:9px 0"><div>${brandTag(id)}<div class="n">${esc(ruName(x.name))} · ${esc(x.size || "")}</div><div class="d" style="font-size:13px;color:var(--dark)">${l.join(" · ")}</div></div><span class="num" style="font-size:18px;white-space:nowrap;color:${df < 0 ? "var(--bad)" : "var(--ok)"}">${df > 0 ? "+" : df < 0 ? "−" : ""}${money(Math.abs(df))}</span></div>` }).join("")}</div>
+      <div style="border-top:2px solid var(--dark);padding-top:10px;display:flex;flex-direction:column;gap:4px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-weight:600">Сумма акта</span><span><s class="muted num" style="font-size:16px">${money(was)}</s> <span class="num" style="font-size:24px">${money(T)}</span></span></div>
+        ${db != null ? `<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="muted">Долг клиента</span><span><s class="muted num" style="font-size:16px">${money(db)}</s> <span class="num" style="font-size:20px">${money(db + T - was)}</span></span></div>` : ""}</div>
+      <div class="field"><label for="aeWhy">Причина</label><textarea class="inp" id="aeWhy" rows="2" maxlength="500" placeholder="Например: клиент принял 2 шт вместо 3">${esc(D.why)}</textarea></div>
+      <p class="sm muted" style="margin:0;line-height:1.5">Номер и дата акта останутся прежними. В новом PDF будет строка «Исправленная редакция». Подписанный старый акт нужно заменить.</p>
+      <button class="btn btn-navy" id="aeSave">Сохранить акт</button><button class="btn btn-light" id="aeNo">Вернуться к правке</button></div>`;
+    document.body.appendChild(bg);
+    bg.onclick = (e) => { if (e.target === bg) bg.remove() };
+    const $b = (q) => bg.querySelector(q);
+    $b("#aeWhy").oninput = (e) => { D.why = e.target.value; keepDraft() };
+    $b("#aeNo").onclick = () => bg.remove();
+    $b("#aeSave").onclick = async () => {
+      if (!D.why.trim()) { $b("#aeWhy").focus(); return alertBox("Напишите причину правки.") }
+      if (!(await confirmBox(`Сохранить исправленный акт №${s.act_no} на ${money(T)} сум? Долг изменится сразу.`))) return;
+      const b = $b("#aeSave"); b.disabled = true; b.textContent = "Сохраняем…";
+      try {
+        const r = await api("s_act_edit", { shipmentId: s.id, revision: s.revision || 0, reason: D.why.trim(), items: ids().filter((id) => D.q[id] > 0).map((id) => ({ product_id: id, qty: D.q[id], price: D.p[id] })) });
+        clearTimeout(A.t); drop(); S.ae = null; bg.remove(); try { tg.HapticFeedback.notificationOccurred("success") } catch (e) {}
+        try { await reload() } catch (e) {}
+        go("act"); alertBox(`Акт №${r.act_no} исправлен: ${money(r.total)} сум.` + (r.pdf ? " Новый PDF — в чате бота." : " PDF не отправился — нажмите «Акт в PDF»."));
+      } catch (e) {
+        b.disabled = false; b.textContent = "Сохранить акт";
+        const m = { billz: "Акт уже проведён в BILLZ — изменить нельзя.", billz_draft: "По этому акту начата продажа в BILLZ — изменить нельзя.", revision: "Акт уже изменили в другом окне. Откройте его заново.", state: "Акт отменён.", no_changes: "Вы ничего не изменили.", forbidden: "Нет доступа к правке акта.", product: "Товар недоступен." }[e.code];
+        alertBox(m || "Не получилось сохранить. Правка не потеряна — попробуйте ещё раз.");
+        if (["billz", "billz_draft", "revision", "state"].includes(e.code)) { bg.remove(); go("act") }
+      }
+    };
+  }
 }
 
 function renderPays() {
