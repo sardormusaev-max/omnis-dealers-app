@@ -45,6 +45,7 @@ button{cursor:pointer}
 .pk{display:flex;gap:12px;align-items:flex-start;width:100%;padding:12px 2px;border:none;border-top:1px solid var(--light);background:none;text-align:left;font:inherit;color:inherit}
 .pk .ck{flex:0 0 28px;height:28px;border-radius:50%;border:2px solid var(--gb);display:flex;align-items:center;justify-content:center;margin-top:1px}
 .pk.ok .ck{background:var(--ok);border-color:var(--ok)}.pk.part .ck{background:var(--wait);border-color:var(--wait);color:#fff;font-size:12px;font-weight:700}
+.pkh{display:flex;justify-content:space-between;align-items:baseline;padding:16px 2px 8px;font-weight:700;font-size:15px;letter-spacing:.04em}.pkh span{font-size:13px;font-weight:600;letter-spacing:0;color:var(--muted)}.pkh.all span{color:var(--ok)}.brt{font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--navy)}.pk .thumb{width:64px;height:64px}.pk .ps{font-size:14px;font-weight:600}.pk{align-items:center}
 .pk.ok .pn{color:var(--muted);text-decoration:line-through}.pk .pq{font-weight:700;white-space:nowrap}
 .pkbar{height:8px;border-radius:4px;background:var(--light);overflow:hidden}.pkbar>i{display:block;height:100%;background:var(--ok);transition:width .2s}
 .lnk{border:none;background:none;color:var(--navy);font-weight:600;padding:0;font-size:13px}
@@ -507,7 +508,7 @@ function bindBillz(s) {
 async function renderAct() {
   $("#app").innerHTML = `<div class="center"><div class="spin"></div></div>`;
   try {
-    const r = await api("shipment", { shipmentId: S.sel });
+    const [r] = await Promise.all([api("shipment", { shipmentId: S.sel }), loadBrands()]);
     const s = r.shipment, items = r.items, units = items.reduce((a, i) => a + i.qty, 0);
     const before = r.debtAfter != null ? Number(r.debtAfter) - Number(s.total) : null;
     const cut = (i) => i.price_was != null && Number(i.price_was) > Number(i.price);  // цену снизили — старую показываем зачёркнутой
@@ -521,7 +522,7 @@ async function renderAct() {
         <div><div class="lbl" style="font-size:11px">Долг после</div><div class="num" style="font-size:24px">${r.debtAfter != null ? money(r.debtAfter) : "—"}</div></div></div></section>
       <section class="card">
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:8px"><h2 class="h" style="font-size:24px">Товары</h2><span class="sm muted">${items.length} поз. · ${units} шт</span></div>
-        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'">` : ""}<div><div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${cut(i) ? `<s>${money(i.price_was)}</s> <b style="color:var(--ok)">${money(i.price)}</b>` : money(i.price)}</div></div></div><span class="num s" style="text-align:right">${cut(i) ? `<s class="muted" style="display:block;font-size:.7em">${money(i.qty * i.price_was)}</s>` : ""}${money(i.amount)}</span></div>`).join("")}
+        ${items.map((i) => `<div class="item"><div style="display:flex;gap:10px;min-width:0">${i.product_id ? `<img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'">` : ""}<div>${brandTag(i.product_id)}<div class="n">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} шт × ${cut(i) ? `<s>${money(i.price_was)}</s> <b style="color:var(--ok)">${money(i.price)}</b>` : money(i.price)}</div></div></div><span class="num s" style="text-align:right">${cut(i) ? `<s class="muted" style="display:block;font-size:.7em">${money(i.qty * i.price_was)}</s>` : ""}${money(i.amount)}</span></div>`).join("")}
         ${disc ? `<div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:1px solid var(--line)"><span class="muted">Без скидки</span><s class="num muted" style="font-size:20px">${money(Number(s.total) + disc)}</s></div><div style="display:flex;justify-content:space-between;align-items:baseline;padding:4px 0 12px"><span style="font-weight:600;color:var(--ok)">Скидка</span><span class="num" style="font-size:20px;color:var(--ok)">−${money(disc)}</span></div>` : ""}
         <div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:12px;border-top:2px solid var(--dark)"><span style="font-weight:600">Итого</span><span class="num" style="font-size:26px">${money(s.total)} сум</span></div>
       </section>
@@ -673,6 +674,12 @@ function ruName(n) {
   for (const p of parts.slice(1)) { const w = p.split(" "); let k = 0; while (k < w.length && isEng(w[k])) k++; if (k < w.length) out.push(w.slice(k).join(" ")) }
   return out.join(" ").replace(/\s{2,}/g, " ").trim();
 }
+// бренд по номеру товара: у разных брендов одинаковые названия («Витамин С», «Магния бисглицинат + В6») — без бренда их не различить
+let BRANDS = null, BRLOAD = null;
+const brandOf = (id) => (BRANDS && BRANDS.get(Number(id))) || "";
+const brandTag = (id) => { const b = brandOf(id); return b ? `<div class="brt">${esc(b)}</div>` : "" };
+const loadBrands = () => BRLOAD = BRLOAD || (S.catalog ? Promise.resolve({ products: S.catalog }) : api("catalog")).then((r) => { BRANDS = new Map(r.products.map((p) => [Number(p.id), p.brand])) }).catch(() => { BRLOAD = null });
+function needBrands(redraw) { if (BRANDS) return; const v = S.view; loadBrands().then(() => { if (BRANDS && S.view === v && !busy()) redraw() }) }
 function drawList() {
   const C = CART();
   const toks = S.q.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean);
@@ -888,6 +895,7 @@ function renderCheck() {
   swr("s_check", "s_check", () => Promise.all([api("s_payments"), api("s_acts")]), drawCheck, "Не удалось загрузить.");
 }
 function drawCheck([pays, acts]) {
+  needBrands(() => drawCheck([pays, acts]));
   const P = pays.payments, A = acts.acts;
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">Проверка</h1><p>Оплаты дилеров и акты сотрудников ждут вашего решения</p></header>
@@ -903,7 +911,7 @@ function drawCheck([pays, acts]) {
     ${A.length ? A.map((a) => `<section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${a.order_id ? "✏️ Правка заказа · " : ""}${dn(a.dealers)}</div><div class="sm muted">${acc(a.dealers)}собрал ${esc(a.author)} · ${timeTxt(a.created_at)}</div></div><span class="num" style="font-size:26px;white-space:nowrap">${money(a.total)}</span></div>
       ${a.order_id ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:12px;padding:10px 12px;line-height:1.5"><b>Изменения против подтверждённого заказа:</b>${(a.diff || []).map((x) => `<br>• ${esc(x.name)}${x.size ? " · " + esc(x.size) : ""} — ${!x.order ? `<b>добавлено ${x.act} шт</b>` : !x.act ? "<b>убрано</b>" : `${x.order} → <b>${x.act} шт</b>`}`).join("")}<br>Причина: ${esc(a.comment || "—")}</div><div class="sm muted">Акт после правки:</div>` : ""}
-      <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
+      <div>${a.items.map((i) => `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${i.product_id}.jpg" alt="Фото: ${esc(i.name)}" loading="lazy" data-zoom="${i.product_id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div>${brandTag(i.product_id)}<div class="n" style="font-size:13px">${esc(i.name)}</div><div class="d">${esc(i.size)} · ${i.qty} × ${money(i.price)}</div></div></div><span class="num" style="font-size:18px">${money(i.qty * i.price)}</span></div>`).join("")}</div>
       <div class="grid2"><button class="btn btn-dark" style="height:46px" data-aok="${a.id}" data-sum="${a.total}">${a.order_id ? "Согласовать" : "Утвердить"}</button><button class="btn btn-light" style="height:46px" data-ano="${a.id}" data-chg="${a.order_id ? 1 : ""}">Отклонить</button></div>
     </section>`).join("") : `<div class="card muted">Актов на утверждение нет.</div>`}
   </main>`;
@@ -961,6 +969,7 @@ function renderOrders() {
   swr("s_orders", "s_orders", () => api("s_orders"), drawOrders, "Не удалось загрузить заказы.");
 }
 function drawOrders(r) {
+  needBrands(() => drawOrders(r));
   const pm = new Map(r.products.map((p) => [p.id, p]));
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">${S.staff === "sales" ? "Мои заказы" : "Заказы"}</h1><p>${S.staff === "owner" ? "Заявки дилеров" : S.staff === "sales" ? "Оформленные вами за 30 дней" : "Подтверждённые заказы дилеров"} · ${r.orders.length}</p></header>
@@ -968,7 +977,7 @@ function drawOrders(r) {
     ${r.orders.length ? r.orders.map((o) => { const its = (o.items || []).filter((i) => pm.has(i.product_id)); const sum = its.reduce((a, i) => a + pm.get(i.product_id).price * i.qty, 0); return `
     <section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;gap:10px"><div><div style="font-weight:600">${dn(o.dealers)}</div><div class="sm muted">${acc(o.dealers)}${esc(o.dealers?.city || "")} · ${timeTxt(o.created_at)}</div></div>${its.length ? `<span class="num" style="font-size:24px;white-space:nowrap">${money(sum)}</span>` : ""}</div>
-      ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div><div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
+      ${its.length ? its.map((i) => { const p = pm.get(i.product_id); return `<div class="item" style="padding:7px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0"><img class="thumb sm zoomable" src="img/${p.id}.jpg" alt="Фото: ${esc(p.name)}" loading="lazy" data-zoom="${p.id}" role="button" tabindex="0" onerror="this.style.visibility='hidden'"><div>${brandTag(p.id)}<div class="n" style="font-size:13px">${esc(p.name)}</div><div class="d">${esc(p.size)} · ${i.qty} шт</div>${hasStock(p) && i.qty > stockN(p) ? `<div class="sm" style="color:var(--bad);font-weight:600">На складе не хватает: есть ${stockN(p)} шт</div>` : ""}</div></div></div>` }).join("") : ""}
       ${o.text && its.length < (o.text.split("\n").filter(Boolean).length) ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px;white-space:pre-line">${esc(o.text)}</div>` : ""}
       ${o.created_by_name ? `<div class="sm muted">📝 Оформил: ${esc(o.created_by_name)}</div>` : ""}${o.comment ? `<div class="sm" style="background:var(--light);border-radius:10px;padding:8px 10px">💬 ${esc(o.comment)}</div>` : ""}
       ${S.staff === "sales" ? salesStatus(o) : o.status === "new" ? `<div class="sm" style="background:#FFF4E0;color:#8A5300;border-radius:10px;padding:8px 10px">🕓 Ждёт подтверждения — до него Диёр заказ не видит</div><button class="btn btn-light" style="height:46px" data-oe="${o.id}">✏️ Изменить состав</button><div class="grid2"><button class="btn btn-navy" style="height:46px" data-oa="${o.id}">Подтвердить</button><button class="btn btn-light" style="height:46px" data-ox="${o.id}">Отменить</button></div>`
@@ -1041,11 +1050,11 @@ async function editOrderSheet(o, pm) {
     bg.innerHTML = `<div class="sheet" role="dialog" aria-label="Изменить состав заказа" style="display:flex;flex-direction:column;gap:12px;max-height:90vh">
       <h2 class="h" style="font-size:24px;margin:0">Изменить состав</h2>
       <div class="sm muted">${esc(o.dealers?.name || "")} · заказ ещё не подтверждён · дилер получит список изменений</div>
-      <div>${rows.map((id) => { const p = P(id), n = q[id], off = n === 0; return `<div class="item" style="align-items:center;padding:8px 0${off ? ";opacity:.45" : ""}"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(id)}<div style="min-width:0"><div class="n" style="font-size:13px${off ? ";text-decoration:line-through" : ""}">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум${was(id)}</div></div></div>
+      <div>${rows.map((id) => { const p = P(id), n = q[id], off = n === 0; return `<div class="item" style="align-items:center;padding:8px 0${off ? ";opacity:.45" : ""}"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(id)}<div style="min-width:0">${p.brand ? `<div class="brt">${esc(p.brand)}</div>` : brandTag(id)}<div class="n" style="font-size:13px${off ? ";text-decoration:line-through" : ""}">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум${was(id)}</div></div></div>
         ${off ? `<button class="btn btn-light" data-back="${id}" style="width:auto;padding:8px 12px">Вернуть</button>` : `<div style="display:flex;gap:6px;align-items:center">${step(id, n, "")}<button class="add" data-x="${id}" aria-label="Убрать позицию">✕</button></div>`}</div>` }).join("")}
-      ${add.map((a, k) => { const p = P(a.id); return `<div class="item" style="align-items:center;padding:8px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(a.id)}<div style="min-width:0"><div class="n" style="font-size:13px">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум · <b style="color:var(--ok)">добавлено</b></div></div></div><div style="display:flex;gap:6px;align-items:center">${step(k, a.qty, "a")}<button class="add" data-ax="${k}" aria-label="Убрать">✕</button></div></div>` }).join("")}</div>
+      ${add.map((a, k) => { const p = P(a.id); return `<div class="item" style="align-items:center;padding:8px 0"><div style="display:flex;gap:8px;align-items:center;min-width:0">${pic(a.id)}<div style="min-width:0">${brandTag(p.id) || `<div class="brt">${esc(p.brand || "")}</div>`}<div class="n" style="font-size:13px">${esc(ruName(p.name))}</div><div class="d">${esc(p.size || "")} · ${money(p.price)} сум · <b style="color:var(--ok)">добавлено</b></div></div></div><div style="display:flex;gap:6px;align-items:center">${step(k, a.qty, "a")}<button class="add" data-ax="${k}" aria-label="Убрать">✕</button></div></div>` }).join("")}</div>
       <div class="field"><label for="esrch">Добавить товар</label><input class="inp" id="esrch" placeholder="Название или вкус, от 2 букв" value="${esc(search)}" autocomplete="off"></div>
-      ${found.map((p) => `<button class="btn btn-light" data-addp="${p.id}" style="text-align:left;justify-content:flex-start;height:auto;padding:10px 12px;font-size:14px">+ ${esc(ruName(p.name))} · ${esc(p.size)}${hasStock(p) ? ` <span class="muted">· на складе ${stockN(p)}</span>` : ""}</button>`).join("")}
+      ${found.map((p) => `<button class="btn btn-light" data-addp="${p.id}" style="text-align:left;justify-content:flex-start;height:auto;padding:10px 12px;font-size:14px">+ ${p.brand ? `<b>${esc(p.brand)}</b> · ` : ""}${esc(ruName(p.name))} · ${esc(p.size)}${hasStock(p) ? ` <span class="muted">· на складе ${stockN(p)}</span>` : ""}</button>`).join("")}
       <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="sm muted">По прайсу</span><span class="num" style="font-size:24px">${money(total())} сум</span></div>
       ${left() ? "" : `<div class="sm" style="background:var(--badbg);color:var(--bad);border-radius:12px;padding:10px 12px">Нельзя убрать все позиции — для этого отмените заказ.</div>`}
       <div class="field"><label for="enote">Комментарий дилеру <span class="muted" style="font-weight:400">— необязательно</span></label><textarea class="inp" id="enote" rows="2" placeholder="Например: батончиков сейчас 120 шт">${esc(note)}</textarea></div>
@@ -1080,7 +1089,11 @@ async function editOrderSheet(o, pm) {
 function renderPick() {
   const P = S.pickO; if (!P) return go("s_orders");
   const o = P.o, pm = P.pm, w = orderNeed(o); o.pick = o.pick || {};
-  const ids = Object.keys(w), rows = ids.map((id, k) => ({ id, k, p: pm.get(Number(id)), q: w[id], v: o.pick[id] }));
+  // группами по бренду (как стоит на полках), внутри — по номеру каталога
+  needBrands(() => draw());
+  const ids = Object.keys(w), brs = [...new Set(ids.map(brandOf))];
+  const rows = ids.slice().sort((a, b) => brs.indexOf(brandOf(a)) - brs.indexOf(brandOf(b)) || a - b).map((id, k) => ({ id, k, b: brandOf(id), p: pm.get(Number(id)), q: w[id], v: o.pick[id] }));
+  const head = (b) => { const g = rows.filter((x) => x.b === b), m = g.filter((x) => x.v !== undefined).length; return `<div class="pkh ${m === g.length ? "all" : ""}">${esc(b || "Другое")}<span>${m} из ${g.length} поз.</span></div>` };
   const st = pickStat(o, pm), shortRows = rows.filter((x) => x.v !== undefined && x.v < x.q);
   const save = async (id, v) => {
     const old = o.pick[id]; if (v === null) delete o.pick[id]; else o.pick[id] = v; draw();
@@ -1088,6 +1101,8 @@ function renderPick() {
     try { await run } catch (e) { if (old === undefined) delete o.pick[id]; else o.pick[id] = old; draw(); alertBox(e.code === "state" ? "Заказ уже не в сборке — статус изменился." : "Отметка не сохранилась — проверьте интернет и нажмите ещё раз.") }
   };
   const draw = () => { const y = window.scrollY; renderPick(); window.scrollTo(0, y) };
+  // уже загруженные фото переносим при перерисовке, чтобы не мигали
+  const keep = new Map(); document.querySelectorAll(".pk img.thumb").forEach((im) => { if (im.complete && im.naturalWidth) keep.set(im.dataset.zoom, im) });
   const list = rows.filter((x) => !P.onlyLeft || x.v === undefined);
   $("#app").innerHTML = `
   <header class="page-h"><h1 class="h">Сборка</h1><p>${dn(o.dealers)} · ${timeTxt(o.created_at)}</p></header>
@@ -1097,13 +1112,14 @@ function renderPick() {
     <div style="display:flex;gap:8px"><button class="chip ${P.onlyLeft ? "" : "on"}" data-flt="0">Все · ${st.n}</button><button class="chip ${P.onlyLeft ? "on" : ""}" data-flt="1">Осталось собрать · ${st.n - st.marked}</button></div>
   </div>
   <main class="wrap" style="padding-top:0"><section class="card" style="padding-top:4px;padding-bottom:4px">
-    ${list.length ? list.map((x) => { const d = x.v !== undefined && x.v >= x.q, part = x.v !== undefined && !d;
-      return `<button class="pk ${d ? "ok" : part ? "part" : ""}" data-pk="${x.id}" aria-pressed="${d}"><span class="ck">${d ? ic("check", "#fff", 16) : part ? x.v : ""}</span><span style="flex:1;min-width:0"><span class="pn" style="display:block;font-size:15px;line-height:1.35">${x.k + 1}. ${esc(x.p ? x.p.name : "Товар №" + x.id)}</span><span class="sm muted">${esc(x.p ? x.p.size : "")}</span>${part ? `<span class="sm" style="display:block;color:var(--wait);font-weight:600">Собрано ${x.v} из ${x.q}</span>` : ""}</span><span class="pq">${x.q} шт</span></button>
+    ${list.length ? list.map((x, i) => { const d = x.v !== undefined && x.v >= x.q, part = x.v !== undefined && !d;
+      return `${BRANDS && (!i || list[i - 1].b !== x.b) ? head(x.b) : ""}<button class="pk ${d ? "ok" : part ? "part" : ""}" data-pk="${x.id}" aria-pressed="${d}"><span class="ck">${d ? ic("check", "#fff", 16) : part ? x.v : ""}</span><img class="thumb zoomable" src="img/${x.id}.jpg" alt="Увеличить фото" loading="lazy" data-zoom="${x.id}" onerror="imgFail(this,${x.id})"><span style="flex:1;min-width:0">${brandTag(x.id)}<span class="pn" style="display:block;font-size:15px;line-height:1.35">${esc(x.p ? ruName(x.p.name) : "Товар №" + x.id)}</span><span class="ps">${esc(x.p ? x.p.size : "")}</span><span class="sm muted"> · №${x.id}</span>${part ? `<span class="sm" style="display:block;color:var(--wait);font-weight:600">Собрано ${x.v} из ${x.q}</span>` : ""}</span><span class="pq">${x.q} шт</span></button>
       ${P.open === x.id ? `<div style="display:flex;gap:10px;align-items:center;padding:4px 0 12px 40px"><span class="sm">Сколько есть:</span><div class="step"><button data-sm="${x.id}" aria-label="Меньше">−</button><input value="${x.v ?? 0}" readonly aria-label="Собрано"><button data-sp="${x.id}" aria-label="Больше">+</button></div><button class="btn btn-light" data-sclr="${x.id}" style="width:auto;height:40px;padding:0 12px">Снять</button></div>` : !d ? `<div style="padding:0 0 10px 40px"><button class="lnk" data-short="${x.id}">Не хватает — указать, сколько есть</button></div>` : ""}` }).join("") : `<div class="muted" style="padding:20px 0;text-align:center">Всё отмечено 👍</div>`}
   </section>
   ${shortRows.length ? `<div class="sm" style="color:var(--wait);font-weight:600;padding:0 4px">Не хватает: ${shortRows.length} поз. — при оформлении напишите причину, правка уйдёт на согласование.</div>` : ""}
   ${st.marked < st.n ? `<div style="text-align:center;font-weight:700;font-size:16px;padding:10px 0">Осталось отметить: ${st.n - st.marked}</div>` : `<button class="btn btn-dark" id="pkgo">Оформить отгрузку по собранному</button>`}
   </main>`;
+  if (keep.size) document.querySelectorAll(".pk img.thumb").forEach((im) => { const old = keep.get(im.dataset.zoom); if (old && old !== im) im.replaceWith(old) });
   document.querySelectorAll("[data-flt]").forEach((b) => b.onclick = () => { P.onlyLeft = b.dataset.flt === "1"; haptic(); draw() });
   document.querySelectorAll("[data-pk]").forEach((b) => b.onclick = () => { const id = b.dataset.pk; P.open = null; haptic(); save(id, o.pick[id] !== undefined ? null : w[id]) });
   document.querySelectorAll("[data-short]").forEach((b) => b.onclick = () => { const id = b.dataset.short; P.open = id; haptic(); if (o.pick[id] === undefined) save(id, Math.max(0, w[id] - 1)); else draw() });
